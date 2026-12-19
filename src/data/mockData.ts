@@ -82,10 +82,10 @@ export const AID_CATALOG: AidItem[] = [
 ];
 
 export const DEFAULT_USER: UserProfile = {
-  fullName: 'Siti Aminah',
-  initials: 'S.A.',
+  fullName: '',
+  initials: '',
   maskedSlug: 'sitr.id/sa-cibiru',
-  phone: '0857-9910-2211',
+  phone: '',
   district: 'Kec. Cibiru, Bandung',
   role: 'penerima',
   accountCode: '#AKN-901',

@@ -11,7 +11,6 @@ import {
   OrgCategoryDto,
 } from './api/asakitaApi';
 import {
-  createSamplePdfBlob,
   createSamplePngBlob,
   getAuthToken,
   setAuthToken,
@@ -153,10 +152,10 @@ export function App() {
     item: AID_CATALOG[0],
     familyCount: 3,
     urgency: 'Mendesak',
-    reason: 'Memerlukan beras dan minyak untuk 3 anggota keluarga selama satu minggu.',
+    reason: '',
     district: DEFAULT_USER.district,
     pickupMethod: 'masjid',
-    docAttached: true,
+    docAttached: false,
     attachmentFile: null,
     indicativeScore: null,
   });
@@ -778,7 +777,7 @@ export function App() {
                 .slice(0, 2)
                 .map((p) => p[0].toUpperCase() + '.')
                 .join('');
-              setUser((u) => ({ ...u, fullName, initials: initials || 'S.A.' }));
+              setUser((u) => ({ ...u, fullName, initials }));
             }}
             phone={user.phone}
             setPhone={(phone) => setUser((u) => ({ ...u, phone }))}
@@ -791,13 +790,13 @@ export function App() {
             forceValidationError={simFlag === 'register-err'}
             onClearError={() => setSimFlag(null)}
             onBack={() => navigate('welcome')}
-            onSubmit={async ({ password, districtId }) => {
+            onSubmit={async ({ password, districtId, ageConfirmed }) => {
               const challenge = await asakitaApi.register({
                 name: user.fullName,
                 phone: user.phone,
                 districtId,
                 password,
-                ageConfirmed: true,
+                ageConfirmed,
                 consentVersion: '2026-12-v1',
               });
               setOtpChallengeId(challenge.otpChallengeId);
@@ -876,9 +875,12 @@ export function App() {
                     description: payload.description,
                     positionTitle: payload.positionTitle,
                   });
-                  const orgDoc = payload.orgDocFile ?? createSamplePdfBlob();
-                  const ktpDoc = payload.ktpFile ?? createSamplePngBlob();
-                  const suratCpDoc = payload.suratCpFile ?? createSamplePdfBlob();
+                 if (!payload.orgDocFile || !payload.ktpFile || !payload.suratCpFile) {
+                    throw new Error('Lengkapi seluruh berkas sebelum mengirim.');
+                    }
+                      const orgDoc = payload.orgDocFile;
+                      const ktpDoc = payload.ktpFile;
+                      const suratCpDoc = payload.suratCpFile;
                   await uploadFileTwoStep({
                     file: orgDoc,
                     contentType:
