@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { ContactAdminLink } from '../components/HelpCenter';
 import {
   ArrowRight,
   Camera,
@@ -489,7 +490,7 @@ export const OtpScreen: React.FC<{
           </p>
           {import.meta.env.DEV && otpChallengeId && (
             <p className="text-[10.5px] text-[#147A42] font-semibold mt-1">
-              Mode Dev: cek log terminal backend untuk kode OTP 4 digit.
+              Mode Dev: kode OTP muncul di kotak "WA simulasi" di pojok kiri bawah.
             </p>
           )}
         </div>
@@ -1114,6 +1115,9 @@ export const LoginScreen: React.FC<{
           >
             {submitting ? 'Memproses...' : loginError ? 'Perbaiki & Masuk' : 'Masuk Sekarang'}
           </button>
+          <div className="text-center">
+            <ContactAdminLink />
+          </div>
         </form>
 
         {/* UX-03: panel login cepat akun Seed hanya muncul saat development */}

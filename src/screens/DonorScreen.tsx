@@ -17,6 +17,7 @@ import {
   WarningTriangle3D,
 } from '../components/Illustrations';
 import { DonorBottomNav, ErrorAlert, ModalSheet, TopHeader } from '../components/ui/Primitives';
+import { RoleGuideButton, RoleGuideSheet, useRoleGuide } from '../components/RoleGuide';
 import { CatalogItemDto, DistrictDto, DonationListItemDto } from '../api/asakitaApi';
 import { ApiError } from '../api/client';
 import { DISTRICTS } from '../data/mockData';
@@ -44,6 +45,7 @@ export const DonorHomeScreen: React.FC<{
   onSwitchToReceiver,
 }) => {
   const [addModal, setAddModal] = useState(forceAddModal);
+  const guide = useRoleGuide('donatur');
 
   useEffect(() => {
     setAddModal(forceAddModal);
@@ -68,13 +70,16 @@ export const DonorHomeScreen: React.FC<{
               <ChevronDown className="w-3 h-3" />
             </button>
 
-            <button
-              type="button"
-              onClick={() => onNavigate('donor-profile')}
-              className="px-2.5 py-1 rounded-full bg-black/15 text-[10.5px] font-bold cursor-pointer"
-            >
-              Mode Ikhlas
-            </button>
+            <div className="flex items-center gap-2">
+              <RoleGuideButton onClick={guide.show} />
+              <button
+                type="button"
+                onClick={() => onNavigate('donor-profile')}
+                className="h-8 px-2.5 rounded-full bg-black/15 text-[10.5px] font-bold cursor-pointer"
+              >
+                Mode Ikhlas
+              </button>
+            </div>
           </div>
 
           <div className="flex items-center justify-between pt-1">
@@ -288,6 +293,7 @@ export const DonorHomeScreen: React.FC<{
           </p>
         </div>
       </ModalSheet>
+      <RoleGuideSheet role="donatur" open={guide.open} onClose={guide.close} />
     </div>
   );
 };

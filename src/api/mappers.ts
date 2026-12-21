@@ -167,6 +167,8 @@ export function mapAidRequestListItem(
   return {
     id: shortCode('PENG', item.id),
     backendId: item.id,
+    backendStatus: item.status,
+    unit: item.item.unit,
     version: item.version,
     activeShipmentId: item.activeShipmentId,
     qtyRequested: item.qtyRequested,
@@ -281,7 +283,7 @@ export function mapAuditLogRow(row: AdminAuditLogRowDto): AuditLogEntry {
   return {
     id: String(row.id),
     title: `${row.actionCode} • ${row.objectType}`,
-    description: `${row.actor.name ?? row.actor.role} (${row.actor.pseudonym.slice(0, 8)}…) • ${
+    description: `${row.actor.name ?? row.actor.role} (${(row.actor.pseudonym ?? 'sistem').slice(0, 8)}…) • ${
       row.oldStatus ?? '-'
     } → ${row.newStatus ?? '-'}${row.reasonCode ? ` • ${row.reasonCode}` : ''}`,
     timestamp: formatShortDate(row.at),

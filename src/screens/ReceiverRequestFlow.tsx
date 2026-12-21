@@ -12,7 +12,7 @@ import {
 import { GiftBox3D, WarningTriangle3D } from '../components/Illustrations';
 import { ErrorAlert, ModalSheet, TopHeader } from '../components/ui/Primitives';
 import { DistrictDto } from '../api/asakitaApi';
-import { ApiError } from '../api/client';
+import { errorText } from '../api/labels';
 import { DISTRICTS } from '../data/mockData';
 import { AidItem, PickupMethod, ScreenId, UrgencyLevel, UserProfile } from '../types/asakita';
 
@@ -360,7 +360,7 @@ export const RequestDocsScreen: React.FC<{
             try {
               await onNext();
             } catch (err) {
-              setPreviewErr(err instanceof ApiError ? err.message : 'Gagal memuat pratinjau.');
+              setPreviewErr(errorText(err));
             } finally {
               setLoading(false);
             }
@@ -413,10 +413,10 @@ export const RequestPreviewScreen: React.FC<{
               {user.initials.replace(/\./g, '')}
             </div>
             <div>
-              <p className="text-sm font-extrabold text-[#16221B]">Ibu {user.initials}</p>
+              <p className="text-sm font-extrabold text-[#16221B]">{user.initials}</p>
               <p className="text-[11px] text-[#5B6E63] flex items-center gap-1">
                 <MapPin className="w-3 h-3 text-[#147A42]" />
-                <span>{draft.district}</span>
+                <span>{user.district || draft.district}</span>
               </p>
             </div>
           </div>
@@ -497,7 +497,7 @@ export const RequestPreviewScreen: React.FC<{
                 } catch (err) {
                   setConfirmModal(false);
                   setSubmitErr(
-                    err instanceof ApiError ? err.message : 'Gagal mengirim pengajuan ke server.'
+                    errorText(err)
                   );
                 } finally {
                   setSubmitting(false);
