@@ -30,6 +30,8 @@ export type ScreenId =
   | 'appeal'
   | 'profile'
   | 'edit-profile'
+  | 'org-members'
+  | 'accept-invitation'
   | 'delete-done'
   // Fase 2: Donatur (4D)
   | 'donor-home'
@@ -105,6 +107,9 @@ export interface PendingQuoteInfo {
 export interface AidRequest {
   id: string;
   backendId?: string;
+  /** Status asli dari BE (DIAJUKAN, TERVERIFIKASI, DALAM_PROSES, ...). */
+  backendStatus?: string;
+  unit?: string;
   version?: number;
   activeShipmentId?: string | null;
   pendingQuote?: PendingQuoteInfo | null;

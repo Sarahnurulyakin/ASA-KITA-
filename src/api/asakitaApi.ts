@@ -121,6 +121,8 @@ export interface OrganizationCurrentDto {
   documents: { id: string; kind: string; contentType: string; uploadedAt: string }[];
   lastDecision: { decision: string; reasonCode: string | null; decidedAt: string } | null;
   myMembership: { id: string; role: string; status: string; permissions: string[] };
+  /** Daftar CP. No. WA anggota lain hanya dikirim ke CP Utama. */
+  members?: OrgMemberDto[];
 }
 
 export interface AidRequestListItemDto {
@@ -201,6 +203,20 @@ export interface DonorMatchDto {
 
 export interface ShipmentViewDto {
   id: string;
+  /** Hanya untuk Admin. */
+  proofs?: {
+    fileId: string;
+    kind: 'BUKTI_KIRIM' | 'BUKTI_TERIMA';
+    contentType: string;
+    status: string;
+    uploadedAt: string;
+    reuploadRequestedAt: string | null;
+    reuploadReason: string | null;
+    replacedByFileId: string | null;
+    replacedAt: string | null;
+  }[];
+  /** CP (bukti terima) / Donatur (bukti kirim miliknya): foto yang diminta Admin untuk diunggah ulang. */
+  proofRequests?: { fileId: string; kind: 'BUKTI_KIRIM' | 'BUKTI_TERIMA'; reason: string | null; requestedAt: string }[];
   status: string;
   displayStep: number;
   displayLabel: string;
@@ -230,6 +246,14 @@ export interface ShipmentViewDto {
     at: string;
   } | null;
   version: number;
+  // Hanya untuk audiens Donatur/Admin
+  quotes?: { id: string; amount: number; courierService: string | null; paymentMode: string; status: string; deadline: string; version: number }[];
+  donationId?: string;
+  matchId?: string;
+  aidRequestId?: string;
+  actualFee?: number | null;
+  courierContact?: string | null;
+  paidAmountReported?: number | null;
   donor?: { label: string };
   recipient?: {
     organizationName?: string;
@@ -309,6 +333,44 @@ export interface AdminAidRequestRowDto {
   createdAt: string;
 }
 
+export interface AdminMatchRowDto {
+  matchId: string;
+  status: string;
+  item: { name: string; unit: string };
+  qtyAllocated: number;
+  organizationName: string;
+  districtName: string;
+  donorLabel: string | null;
+  donationId: string;
+  aidRequestId: string;
+  responseDeadline: string;
+  createdAt: string;
+}
+
+export type AdminSearchType = 'PENGAJUAN' | 'HIBAH' | 'ORGANISASI' | 'MATCHING' | 'PENGIRIMAN' | 'BANDING' | 'CP' | 'DONATUR';
+export interface AdminSearchHitDto {
+  type: AdminSearchType;
+  id: string;
+  label: string;
+  status: string;
+  createdAt: string;
+}
+
+export interface AdminOrgMembersDto {
+  id: string;
+  name: string;
+  status: string;
+  districtName: string;
+  members: {
+    membershipId: string;
+    name: string;
+    role: 'PRIMARY' | 'OPERATIONAL';
+    status: string;
+    positionTitle: string | null;
+    accountStatus: string | null;
+  }[];
+}
+
 export interface AdminMatchQueueItemDto {
   donationId: string;
   item: string;
@@ -370,7 +432,7 @@ export interface AdminAppealItemDto {
 export interface AdminAuditLogRowDto {
   id: string;
   at: string;
-  actor: { pseudonym: string; role: string; name?: string | null };
+  actor: { pseudonym: string | null; role: string | null; name?: string | null };
   actionCode: string;
   objectType: string;
   objectRef: string | null;
@@ -379,6 +441,54 @@ export interface AdminAuditLogRowDto {
   reasonCode: string | null;
   requestId: string | null;
   changeRef: string | null;
+}
+
+export interface AdminShipmentRowDto {
+  id: string;
+  status: string;
+  method: 'METODE_1' | 'METODE_2';
+  item: { name: string; unit: string; qtyAllocated: number };
+  organizationName: string;
+  donorLabel: string;
+  updatedAt: string;
+  createdAt: string;
+}
+
+export interface MyAppealDto {
+  id: string;
+  type: string;
+  status: 'DIAJUKAN' | 'DITINJAU' | 'DITERIMA' | 'DITOLAK';
+  subjectType: string;
+  subjectId: string;
+  decisionId: string | null;
+  awaitingReviewer: boolean;
+  decidedAt: string | null;
+  createdAt: string;
+  version: number;
+}
+
+export interface OrgMemberDto {
+  membershipId: string;
+  name: string | null;
+  role: 'PRIMARY' | 'OPERATIONAL';
+  status: string;
+  positionTitle: string | null;
+  permissions: string[];
+  whatsapp?: string | null;
+  inviteExpiresAt: string | null;
+  version: number;
+}
+
+export type DelegablePermission = 'KELOLA_PENGAJUAN' | 'KELOLA_PENERIMAAN' | 'SETUJUI_ONGKIR';
+
+export interface DevOtpMessageDto {
+  to: string;
+  template: string;
+  code?: string;
+  /** Hanya untuk UNDANGAN_CP: path tautan undangan, mis. /undangan/<token>. */
+  link?: string;
+  organization?: string;
+  at: string;
 }
 
 export const asakitaApi = {
@@ -560,7 +670,7 @@ export const asakitaApi = {
         reasonText: string;
       };
       indicativeScore: { sDisplay: number; note: string };
-    }>('/aid-requests/preview', { method: 'POST', skipIdempotency: true, body: payload }),
+    }>('/aid-requests/preview', { method: 'POST', body: payload }),
 
   createAidRequest: (payload: {
     catalogItemId: string;
@@ -804,6 +914,79 @@ export const asakitaApi = {
   },
   adminAuditIntegrityCheck: () =>
     apiRequest<{ ok: boolean; checked: number }>('/admin/audit-integrity-checks', { method: 'POST' }),
-  adminSearchById: (id: string) =>
-    apiRequest<{ type: string; id: string; status: string }>('/admin/search', { query: { id } }),
+  adminSearch: (q: string) => apiRequest<AdminSearchHitDto[]>('/admin/search', { query: { q } }),
+  adminMatches: (status = 'DICOCOKKAN') => apiRequest<AdminMatchRowDto[]>('/admin/matches', { query: { status } }),
+  adminOrgMembers: (orgId: string) => apiRequest<AdminOrgMembersDto>(`/admin/organizations/${orgId}/members`),
+  primaryTransfer: (targetMembershipId: string) =>
+    apiRequest<{ organizationId: string; newPrimaryMembershipId: string; previousPrimaryMembershipId: string }>(
+      '/organizations/current/primary-transfer',
+      { method: 'POST', body: { targetMembershipId } }
+    ),
+  adminPrimaryTransfer: (orgId: string, targetMembershipId: string, reason: string) =>
+    apiRequest(`/admin/organizations/${orgId}/primary-transfer`, { method: 'POST', body: { targetMembershipId, reason } }),
+
+  // Admin — Pengiriman (tahap 5–6)
+  adminShipments: (status?: string) =>
+    apiRequest<AdminShipmentRowDto[]>('/admin/shipments', { query: status ? { status } : undefined }),
+  adminMethod2Details: (
+    shipmentId: string,
+    payload: {
+      courierServiceId: string;
+      estimatedFee: number;
+      paymentMode: 'BAYAR_DI_TUJUAN' | 'DIBAYAR_ORG_SAAT_PESAN';
+      pickupSchedule: string;
+      feeBreakdown?: string;
+      version?: number;
+    }
+  ) => apiRequest(`/admin/shipments/${shipmentId}/method2-details`, { method: 'PUT', body: payload }),
+  adminBooking: (
+    shipmentId: string,
+    payload: { bookingRef: string; courierName: string; courierContact: string; actualFee: number; trackingNo?: string }
+  ) => apiRequest(`/admin/shipments/${shipmentId}/booking`, { method: 'POST', body: payload }),
+  adminBookingCancel: (shipmentId: string, reasonCode: string) =>
+    apiRequest(`/admin/shipments/${shipmentId}/booking-cancel`, { method: 'POST', body: { reasonCode } }),
+  adminFailShipment: (shipmentId: string, reasonCode: string, itemStillAvailable: boolean) =>
+    apiRequest(`/admin/shipments/${shipmentId}/fail`, { method: 'POST', body: { reasonCode, itemStillAvailable } }),
+  adminCompleteShipment: (shipmentId: string, ckShp05: 'LOLOS' | 'GAGAL', note?: string) =>
+    apiRequest(`/admin/shipments/${shipmentId}/complete`, { method: 'POST', body: { ckShp05, note } }),
+  replaceProof: (shipmentId: string, oldFileId: string, newFileId: string) =>
+    apiRequest(`/shipments/${shipmentId}/proofs/${oldFileId}/replacement`, { method: 'POST', body: { newFileId } }),
+  adminReuploadRequest: (shipmentId: string, fileId: string, reason: string) =>
+    apiRequest(`/admin/shipments/${shipmentId}/reupload-request`, { method: 'POST', body: { fileId, reason } }),
+  adminCancelMatch: (matchId: string, reason: string) =>
+    apiRequest(`/admin/matches/${matchId}/cancel`, { method: 'POST', body: { reason } }),
+
+  // DEV ONLY — kotak masuk WA simulasi (404 di luar development)
+  devOtpOutbox: () => apiRequest<DevOtpMessageDto[]>('/dev/otp-outbox'),
+
+  cancelAidRequest: (id: string, reasonCode: string) =>
+    apiRequest<{ id: string; status: string; cancelledMatch?: unknown }>(`/aid-requests/${id}/cancel`, {
+      method: 'POST',
+      body: { reasonCode },
+    }),
+  myAppeals: () => apiRequest<MyAppealDto[]>('/appeals'),
+
+  // ---- Anggota organisasi (CP Utama & CP Operasional)
+  inviteCp: (phone: string, positionTitle?: string) =>
+    apiRequest<{ membershipId: string; status: string; inviteExpiresAt: string }>('/organizations/current/invitations', {
+      method: 'POST',
+      body: positionTitle ? { phone, positionTitle } : { phone },
+    }),
+  setCpPermissions: (membershipId: string, permissions: DelegablePermission[]) =>
+    apiRequest<{ membershipId: string; permissions: string[] }>(`/organizations/current/members/${membershipId}/permissions`, {
+      method: 'PUT',
+      body: { permissions },
+    }),
+  deactivateCp: (membershipId: string | 'me', reasonCode: string) =>
+    apiRequest<{ membershipId: string; status: string }>(`/organizations/current/members/${membershipId}/deactivate`, {
+      method: 'POST',
+      body: { reasonCode },
+    }),
+  submitMyMembership: () =>
+    apiRequest<{ membershipId: string; status: string }>('/organizations/current/members/me/submit', { method: 'POST' }),
+  acceptInvitation: (token: string) =>
+    apiRequest<{ membershipId: string; organizationId: string; status: string; next?: string }>(
+      `/invitations/${encodeURIComponent(token)}/accept`,
+      { method: 'POST' }
+    ),
 };

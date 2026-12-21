@@ -1,12 +1,10 @@
+import { HelpCenterCard } from '../components/HelpCenter';
 import React, { useEffect, useState } from 'react';
 import {
   ArrowRight,
-  Camera,
   Check,
   Image as ImageIcon,
   Lock,
-  MessageCircle,
-  Phone,
 } from 'lucide-react';
 import {
   CheckBadge3D,
@@ -18,11 +16,11 @@ import {
   DonorBottomNav,
   ErrorAlert,
   ModalSheet,
-  RouteMapCard,
   ToggleSwitch,
   TopHeader,
 } from '../components/ui/Primitives';
 import { asakitaApi, ShipmentViewDto } from '../api/asakitaApi';
+import { ProofReuploadCard } from '../components/ProofReupload';
 import { ApiError } from '../api/client';
 import { DonorNeedCard, ScreenId, UserProfile } from '../types/asakita';
 
@@ -567,190 +565,216 @@ export const DonorRejectScreen: React.FC<{
   );
 };
 
+/**
+ * Setelah Donatur menyetujui matching. Layar mengikuti status pengiriman dari BE:
+ *   M1 MENUNGGU_RINCIAN → Donatur isi cara kirim
+ *   MENUNGGU_PERSETUJUAN_ONGKIR → tunggu CP
+ *   M1 SIAP_DIKIRIM → unggah foto bukti kirim
+ *   M2 → ASA KITA yang mengatur kurir; Donatur cukup menyiapkan barang
+ */
 export const DonorContactProofScreen: React.FC<{
   card?: DonorNeedCard;
   forcePhotoModal?: boolean;
   onClosePhotoModal?: () => void;
   onBack: () => void;
   onPickPhoto: (file?: File | null) => void;
-}> = ({ card, forcePhotoModal = false, onClosePhotoModal, onBack, onPickPhoto }) => {
-  const [photoModal, setPhotoModal] = useState(forcePhotoModal);
+}> = ({ card, onBack, onPickPhoto }) => {
   const [shipment, setShipment] = useState<ShipmentViewDto | null>(null);
-  const [m1Saved, setM1Saved] = useState(false);
-  const [m1Err, setM1Err] = useState<string | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [mode, setMode] = useState<'ANTAR_SENDIRI' | 'KURIR_PIHAK_KETIGA'>('ANTAR_SENDIRI');
+  const [courierName, setCourierName] = useState('');
+  const [trackingNo, setTrackingNo] = useState('');
+  const [feeToOrg, setFeeToOrg] = useState(false);
+  const [feeAmount, setFeeAmount] = useState('');
+  const [feeBreakdown, setFeeBreakdown] = useState('');
+  const [paymentMode, setPaymentMode] = useState<'BAYAR_DI_TUJUAN' | 'DIBAYAR_ORG_SAAT_PESAN'>('BAYAR_DI_TUJUAN');
+  const [eta, setEta] = useState('');
 
-  useEffect(() => {
-    setPhotoModal(forcePhotoModal);
-  }, [forcePhotoModal]);
-
-  useEffect(() => {
-    if (!card?.shipmentId) {
-      setShipment(null);
-      return;
-    }
-    let active = true;
-    asakitaApi
-      .getShipment(card.shipmentId)
-      .then((s) => {
-        if (active) setShipment(s);
-      })
-      .catch(() => {});
-    return () => {
-      active = false;
-    };
-  }, [card?.shipmentId]);
-
-  const handleSaveMethod1 = async () => {
-    if (!shipment) return;
-    setM1Err(null);
+  const load = async (id: string) => {
     try {
-      const eta = new Date(Date.now() + 4 * 3600 * 1000).toISOString();
-      await asakitaApi.setMethod1Details(shipment.id, {
-        mode: 'ANTAR_SENDIRI',
-        eta,
-      });
-      setM1Saved(true);
-      const updated = await asakitaApi.getShipment(shipment.id);
-      setShipment(updated);
+      setShipment(await asakitaApi.getShipment(id));
+      setErr(null);
     } catch (e) {
-      setM1Err(e instanceof ApiError ? e.message : 'Gagal menyimpan rincian Metode 1.');
+      setErr(e instanceof ApiError ? e.message : 'Gagal memuat pengiriman.');
     }
   };
 
+  useEffect(() => {
+    if (card?.shipmentId) void load(card.shipmentId);
+    else setShipment(null);
+  }, [card?.shipmentId]);
+
+  const saveMethod1 = async () => {
+    if (!shipment) return;
+    setErr(null);
+    setBusy(true);
+    try {
+      const third = mode === 'KURIR_PIHAK_KETIGA';
+      await asakitaApi.setMethod1Details(shipment.id, {
+        mode,
+        courierName: third ? courierName.trim() : undefined,
+        trackingNo: third && trackingNo.trim() ? trackingNo.trim() : undefined,
+        feeToOrg: third ? feeToOrg : undefined,
+        feeAmount: third && feeToOrg ? Number(feeAmount) : undefined,
+        feeBreakdown: third && feeToOrg ? feeBreakdown.trim() : undefined,
+        paymentMode: third && feeToOrg ? paymentMode : undefined,
+        eta: new Date(eta).toISOString(),
+      });
+      await load(shipment.id);
+    } catch (e) {
+      setErr(e instanceof ApiError ? e.message : 'Gagal menyimpan rincian.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const third = mode === 'KURIR_PIHAK_KETIGA';
+  const m1Valid =
+    !!eta &&
+    (!third ||
+      (courierName.trim().length >= 2 &&
+        (!feeToOrg || (Number(feeAmount) > 0 && feeBreakdown.trim().length >= 10))));
+  const canDispatch = shipment?.method === 'METODE_1' && shipment.status === 'SIAP_DIKIRIM';
+  const inputCls = 'w-full px-3 py-2 rounded-xl border border-[#DCE3DF] bg-white text-xs';
+
   return (
     <div className="flex-1 bg-[#F7F9F8] flex flex-col relative">
-      <TopHeader title="Kontak & Bukti Kirim" onBack={onBack} />
+      <TopHeader title="Pengiriman Hibah" onBack={onBack} />
 
       <div className="flex-1 p-4 space-y-3 overflow-y-auto">
-        <h2 className="text-[17px] font-extrabold text-[#16221B]">Penyaluran Disetujui</h2>
+        {!card?.shipmentId && (
+          <div className="bg-white rounded-2xl p-4 border border-[#E5EBE7] text-xs text-[#5B6E63]">
+            Pengiriman belum dibuat. Setujui matching terlebih dahulu.
+          </div>
+        )}
+        {err && <ErrorAlert title="Gagal" message={err} />}
+        <ProofReuploadCard shipmentId={shipment?.id} shipment={shipment} onReplaced={() => shipment && void load(shipment.id)} />
 
-        <div className="bg-[#EEF8F2] rounded-2xl p-4 border border-[#CFE3D6] space-y-1">
-          <p className="text-xs font-extrabold text-[#147A42]">
-            {shipment?.recipient?.organizationName ?? card?.initials ?? 'Masjid Al-Amanah'} •{' '}
-            {shipment?.recipient?.districtName ?? card?.district ?? 'Bandung'}
-          </p>
-          <p className="text-sm font-extrabold text-[#16221B]">
-            {shipment?.recipient?.deliveryAddress ?? '0813-2244-8891'}
-          </p>
-          <p className="text-[11px] text-[#355A45] leading-relaxed">
-            {shipment
-              ? `Status: ${shipment.displayLabel} (${shipment.method})`
-              : 'Hanya untuk koordinasi hibah ini. Dibuka setelah persetujuan Anda.'}
-          </p>
-        </div>
-
-        {shipment && shipment.method === 'METODE_1' && shipment.status === 'MENUNGGU_RINCIAN' && (
-          <div className="bg-white rounded-2xl p-3.5 border border-[#CFE3D6] space-y-2">
-            <p className="text-xs font-extrabold text-[#16221B]">
-              Konfirmasi Rincian Kirim (Metode 1 — Antar Sendiri)
+        {shipment && (
+          <div className="bg-[#EEF8F2] rounded-2xl p-4 border border-[#CFE3D6] space-y-1">
+            <p className="text-[10.5px] font-bold text-[#147A42]">STATUS: {shipment.displayLabel}</p>
+            <p className="text-sm font-extrabold text-[#16221B]">
+              {shipment.item.name} · {shipment.item.qtyAllocated} {shipment.item.unit}
             </p>
-            {m1Err && <ErrorAlert title="Gagal" message={m1Err} />}
+            <p className="text-[11.5px] text-[#355A45]">
+              Ke: {shipment.recipient?.organizationName ?? shipment.recipient?.category} ·{' '}
+              {shipment.recipient?.districtName}
+            </p>
+            {shipment.recipient?.deliveryAddress && (
+              <p className="text-[11.5px] text-[#355A45]">Alamat: {shipment.recipient.deliveryAddress}</p>
+            )}
+            <p className="text-[11px] text-[#5B6E63]">
+              {shipment.method === 'METODE_1'
+                ? 'Metode 1 — Anda mengirim sendiri ke organisasi.'
+                : 'Metode 2 — ASA KITA mengatur kurir. Alamat penerima tidak ditampilkan kepada Anda.'}
+            </p>
+          </div>
+        )}
+
+        {shipment?.method === 'METODE_1' && shipment.status === 'MENUNGGU_RINCIAN' && (
+          <div className="bg-white rounded-2xl p-3.5 border border-[#CFE3D6] space-y-2.5">
+            <p className="text-xs font-extrabold text-[#16221B]">Langkah 1 — Bagaimana Anda mengirim?</p>
+            <div className="grid grid-cols-2 gap-2">
+              {(
+                [
+                  ['ANTAR_SENDIRI', 'Antar sendiri'],
+                  ['KURIR_PIHAK_KETIGA', 'Pakai kurir'],
+                ] as const
+              ).map(([v, l]) => (
+                <button
+                  key={v}
+                  type="button"
+                  onClick={() => setMode(v)}
+                  className={`py-2 rounded-xl text-xs font-bold border cursor-pointer ${
+                    mode === v ? 'bg-[#147A42] text-white border-[#147A42]' : 'bg-white border-[#DCE3DF]'
+                  }`}
+                >
+                  {l}
+                </button>
+              ))}
+            </div>
+            {third && (
+              <>
+                <input className={inputCls} placeholder="Nama kurir (mis. GoSend)" value={courierName} onChange={(e) => setCourierName(e.target.value)} />
+                <input className={inputCls} placeholder="No. resi (opsional)" value={trackingNo} onChange={(e) => setTrackingNo(e.target.value)} />
+                <label className="flex items-center gap-2 text-xs">
+                  <input type="checkbox" checked={feeToOrg} onChange={(e) => setFeeToOrg(e.target.checked)} />
+                  Ongkir dibebankan ke organisasi penerima
+                </label>
+                {feeToOrg ? (
+                  <>
+                    <input className={inputCls} type="number" min={1} placeholder="Ongkir (Rp)" value={feeAmount} onChange={(e) => setFeeAmount(e.target.value)} />
+                    <input className={inputCls} placeholder="Rincian biaya (min. 10 huruf)" value={feeBreakdown} onChange={(e) => setFeeBreakdown(e.target.value)} />
+                    <select className={inputCls} value={paymentMode} onChange={(e) => setPaymentMode(e.target.value as typeof paymentMode)}>
+                      <option value="BAYAR_DI_TUJUAN">Dibayar saat barang tiba</option>
+                      <option value="DIBAYAR_ORG_SAAT_PESAN">Dibayar organisasi saat pesan</option>
+                    </select>
+                    <p className="text-[10.5px] text-[#B45309]">CP organisasi harus menyetujui ongkir ini sebelum Anda mengirim.</p>
+                  </>
+                ) : (
+                  <p className="text-[10.5px] text-[#5B6E63]">Anda menyatakan ongkir Rp0 untuk organisasi.</p>
+                )}
+              </>
+            )}
+            <label className="block text-[11px] font-bold">
+              Perkiraan tiba
+              <input className={`${inputCls} mt-1`} type="datetime-local" value={eta} onChange={(e) => setEta(e.target.value)} />
+            </label>
             <button
               type="button"
-              onClick={() => void handleSaveMethod1()}
-              className="w-full py-2.5 rounded-xl bg-[#147A42] text-white text-xs font-bold cursor-pointer"
+              disabled={!m1Valid || busy}
+              onClick={() => void saveMethod1()}
+              className="w-full py-2.5 rounded-xl bg-[#147A42] text-white text-xs font-bold cursor-pointer disabled:opacity-50"
             >
-              {m1Saved ? 'Rincian Tersimpan ✓' : 'Tetapkan Antar Sendiri (Rp0 Ongkir)'}
+              Simpan rincian kirim
             </button>
           </div>
         )}
 
-        <div className="grid grid-cols-2 gap-2.5">
-          <a
-            href="https://wa.me/6281322448891"
-            target="_blank"
-            rel="noreferrer"
-            className="py-3 rounded-xl bg-[#147A42] text-white font-bold text-xs flex items-center justify-center gap-1.5"
-          >
-            <MessageCircle className="w-4 h-4" />
-            <span>WhatsApp</span>
-          </a>
-          <a
-            href="tel:+6281322448891"
-            className="py-3 rounded-xl bg-white border border-[#DCE3DF] text-[#147A42] font-bold text-xs flex items-center justify-center gap-1.5"
-          >
-            <Phone className="w-4 h-4" />
-            <span>Telepon</span>
-          </a>
-        </div>
-
-        <RouteMapCard caption="Lokasi jemput → Posko Al-Amanah" />
-
-        <button
-          type="button"
-          onClick={() => setPhotoModal(true)}
-          className="w-full p-4 rounded-2xl bg-white border-2 border-dashed border-[#A6D6B9] text-left hover:border-[#147A42] transition cursor-pointer"
-        >
-          <p className="text-xs font-extrabold text-[#147A42]">＋ Unggah Foto Bukti Kirim</p>
-          <p className="text-[11px] text-[#5B6E63] mt-1">
-            Foto paket barang saja, tanpa wajah. JPG/PNG maksimal 5 MB.
-          </p>
-        </button>
-
-        <p className="text-[11px] text-[#5B6E63] leading-relaxed">
-          Bukti wajib sebelum status Dikirim. Penerima juga akan mengunggah bukti terima.
-        </p>
-      </div>
-
-      <div className="p-4 bg-white border-t border-[#E5EBE7]">
-        <button
-          type="button"
-          onClick={() => setPhotoModal(true)}
-          className="w-full py-3.5 rounded-xl bg-[#147A42] text-white font-bold text-sm cursor-pointer"
-        >
-          Pilih Foto &amp; Lanjut
-        </button>
-      </div>
-
-      {/* 4D-7-Modal-Foto */}
-      <ModalSheet
-        open={photoModal}
-        onClose={() => {
-          setPhotoModal(false);
-          onClosePhotoModal?.();
-        }}
-        title="Foto Bukti Kirim"
-        position="bottom"
-      >
-        <div className="space-y-3">
-          <div className="flex items-center gap-3">
-            <HeartLock3D size={68} />
-            <p className="text-xs text-[#55695E] leading-relaxed">
-              Foto barang saja, tanpa wajah atau dokumen pribadi. Maksimal 5 MB, format JPG/PNG.
-            </p>
+        {shipment && ['MENUNGGU_PERSETUJUAN_ONGKIR', 'MENUNGGU_PERSETUJUAN_ULANG'].includes(shipment.status) && (
+          <div className="bg-[#FFFBEB] rounded-2xl p-3.5 border border-[#FDE68A] text-xs text-[#78350F]">
+            Menunggu CP organisasi menyetujui ongkir. Anda akan diberi tahu; jangan kirim barang dulu.
           </div>
-          <button
-            type="button"
-            onClick={() => {
-              setPhotoModal(false);
-              onClosePhotoModal?.();
-              onPickPhoto(null);
-            }}
-            className="w-full py-3 rounded-xl bg-[#147A42] text-white font-bold text-sm flex items-center justify-center gap-2 cursor-pointer"
-          >
-            <Camera className="w-4 h-4" />
-            <span>Buka Kamera (Contoh Foto)</span>
-          </button>
-          <label className="w-full py-3 rounded-xl border border-[#DCE3DF] text-[#147A42] font-bold text-sm flex items-center justify-center gap-2 cursor-pointer">
-            <ImageIcon className="w-4 h-4" />
-            <span>Pilih dari Galeri</span>
-            <input
-              type="file"
-              accept="image/jpeg,image/png"
-              className="hidden"
-              onChange={(e) => {
-                const file = e.target.files?.[0] ?? null;
-                setPhotoModal(false);
-                onClosePhotoModal?.();
-                onPickPhoto(file);
-              }}
-            />
-          </label>
-          <p className="text-center text-[10.5px] text-[#7A8C82]">
-            Prototype menampilkan contoh foto paket. Akses kamera nyata dilakukan pada aplikasi.
-          </p>
-        </div>
-      </ModalSheet>
+        )}
+
+        {shipment?.method === 'METODE_2' && !['DIKIRIM', 'DITERIMA', 'SELESAI'].includes(shipment.status) && (
+          <div className="bg-white rounded-2xl p-3.5 border border-[#E5EBE7] text-xs text-[#3B4F43] space-y-1">
+            <p className="font-extrabold text-[#16221B]">Tidak ada yang perlu Anda isi</p>
+            <p>ASA KITA akan memesan kurir. Siapkan barang di lokasi jemput{shipment.pickupSchedule ? ` pada ${new Date(shipment.pickupSchedule).toLocaleString('id-ID')}` : ''}.</p>
+          </div>
+        )}
+
+        {canDispatch && (
+          <div className="bg-white rounded-2xl p-3.5 border border-[#CFE3D6] space-y-2">
+            <p className="text-xs font-extrabold text-[#16221B]">Langkah 2 — Kirim & unggah bukti</p>
+            <p className="text-[11px] text-[#5B6E63]">Foto paket saja, tanpa wajah. JPG/PNG maks. 5 MB.</p>
+            <label className="w-full py-3 rounded-xl bg-[#147A42] text-white font-bold text-sm flex items-center justify-center gap-2 cursor-pointer">
+              <ImageIcon className="w-4 h-4" />
+              <span>Pilih foto bukti kirim</span>
+              <input
+                type="file"
+                accept="image/jpeg,image/png"
+                className="hidden"
+                onChange={(e) => {
+                  const file = e.target.files?.[0] ?? null;
+                  if (file) onPickPhoto(file);
+                }}
+              />
+            </label>
+          </div>
+        )}
+
+        {shipment && ['DIKIRIM', 'DITERIMA', 'SELESAI'].includes(shipment.status) && (
+          <div className="bg-[#EEF8F2] rounded-2xl p-3.5 border border-[#CFE3D6] text-xs text-[#147A42] font-bold">
+            {shipment.status === 'DIKIRIM'
+              ? 'Barang sudah dikirim. Menunggu organisasi mengonfirmasi penerimaan.'
+              : shipment.status === 'DITERIMA'
+              ? 'Organisasi sudah menerima. Admin sedang menyelesaikan transaksi.'
+              : 'Selesai. Terima kasih atas kebaikan Anda!'}
+          </div>
+        )}
+      </div>
     </div>
   );
 };
@@ -943,6 +967,7 @@ export const DonorDoneScreen: React.FC<{
       </div>
 
       <div className="p-4 space-y-3 overflow-y-auto">
+        <ProofReuploadCard shipmentId={card.shipmentId} />
         <div className="grid grid-cols-2 gap-2.5">
           <div className="bg-white rounded-2xl p-2 border border-[#E5EBE7]">
             <img
@@ -1088,6 +1113,8 @@ export const DonorProfileScreen: React.FC<{
         >
           Dasbor Publik
         </button>
+
+        <HelpCenterCard role="donatur" />
 
         <button
           type="button"

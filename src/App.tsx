@@ -1,7 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
 import {
-  AdminKpisDto,
-  AdminMatchQueueItemDto,
   asakitaApi,
   CatalogItemDto,
   DistrictDto,
@@ -11,37 +9,24 @@ import {
   OrgCategoryDto,
 } from './api/asakitaApi';
 import {
-  createSamplePngBlob,
   getAuthToken,
   setAuthToken,
   uploadFileTwoStep,
 } from './api/client';
 import {
-  formatShortDate,
   mapAidRequestListItem,
-  mapAppealToTicket,
-  mapAuditLogRow,
   mapCatalogItem,
   mapDonorMatchToCard,
   mapFileAccessToAuditLog,
   mapFrontendUrgency,
   mapMeToUserProfile,
-  mapQueueItemToKyc,
   shortCode,
 } from './api/mappers';
 import { DemoToolkit, SimFlag } from './components/DemoToolkit';
 import { MobileFrame } from './components/ui/Primitives';
-import {
-  AID_CATALOG,
-  DEFAULT_DONOR_DRAFT,
-  DEFAULT_USER,
-  DONOR_CARDS,
-  INITIAL_APPEAL_TICKETS,
-  INITIAL_AUDIT_LOGS,
-  INITIAL_KYC_QUEUE,
-  INITIAL_REQUESTS,
-} from './data/mockData';
-import { AdminDashboard } from './screens/AdminDashboard';
+import { DevOtpInbox } from './components/DevOtpInbox';
+import { AID_CATALOG, DEFAULT_DONOR_DRAFT, DEFAULT_USER } from './data/mockData';
+import { AdminConsole } from './screens/AdminConsole';
 import {
   ForgotDoneScreen,
   ForgotPasswordScreen,
@@ -77,6 +62,7 @@ import {
   WelcomeScreen,
 } from './screens/OnboardingScreens';
 import { DeleteDoneScreen, EditProfileScreen, ProfileScreen } from './screens/ProfileScreens';
+import { AcceptInvitationScreen, OrgMembersScreen } from './screens/OrgMembersScreens';
 import { CatalogScreen, HistoryScreen, ReceiverHomeScreen } from './screens/ReceiverHomeHistory';
 import {
   RequestDetailScreen,
@@ -96,17 +82,30 @@ import {
   AidCategory,
   AidItem,
   AidRequest,
-  AppealTicket,
   AuditLogEntry,
   DonorGiftDraft,
   DonorNeedCard,
-  KycApplicant,
   ScreenId,
   UserProfile,
   UserRole,
 } from './types/asakita';
 
+const INVITE_KEY = 'asakita_invite_token';
+
+/** Tautan undangan CP: /undangan/<token>. Token disimpan di sessionStorage lalu URL dibersihkan. */
+function captureInviteToken(): string | null {
+  if (typeof window === 'undefined') return null;
+  const m = window.location.pathname.match(/^\/undangan\/([^/?#]+)/i);
+  if (m) {
+    sessionStorage.setItem(INVITE_KEY, decodeURIComponent(m[1]));
+    window.history.replaceState(null, '', '/');
+  }
+  return sessionStorage.getItem(INVITE_KEY);
+}
+const initialInviteToken = captureInviteToken();
+
 function getInitialScreen(): ScreenId {
+  if (initialInviteToken) return 'accept-invitation';
   if (typeof window !== 'undefined') {
     const path = window.location.pathname.toLowerCase();
     const hash = window.location.hash.toLowerCase();
@@ -119,6 +118,11 @@ function getInitialScreen(): ScreenId {
 
 export function App() {
   const [screen, setScreen] = useState<ScreenId>(getInitialScreen);
+  const [inviteToken, setInviteToken] = useState<string | null>(initialInviteToken);
+  const clearInvite = () => {
+    sessionStorage.removeItem(INVITE_KEY);
+    setInviteToken(null);
+  };
   const [prevScreen, setPrevScreen] = useState<ScreenId>('welcome');
   const [simFlag, setSimFlag] = useState<SimFlag>(null);
 
@@ -130,19 +134,16 @@ export function App() {
   const [otpChallengeId, setOtpChallengeId] = useState<string | null>(null);
 
   const [user, setUser] = useState<UserProfile>(DEFAULT_USER);
-  const [requests, setRequests] = useState<AidRequest[]>(INITIAL_REQUESTS);
+  const [requests, setRequests] = useState<AidRequest[]>([]);
   const [orgQuotaActive, setOrgQuotaActive] = useState<number | null>(null);
   const [donations, setDonations] = useState<DonationListItemDto[]>([]);
   const [lastDonationCode, setLastDonationCode] = useState('#HIB-905');
-  const [donorCards, setDonorCards] = useState<DonorNeedCard[]>(DONOR_CARDS);
-  const [kycQueue, setKycQueue] = useState<KycApplicant[]>(INITIAL_KYC_QUEUE);
-  const [appeals, setAppeals] = useState<AppealTicket[]>(INITIAL_APPEAL_TICKETS);
-  const [auditLogs, setAuditLogs] = useState<AuditLogEntry[]>(INITIAL_AUDIT_LOGS);
+  const [donorCards, setDonorCards] = useState<DonorNeedCard[]>([]);
+  const [auditLogs, setAuditLogs] = useState<AuditLogEntry[]>([]);
+  // Sesi dipulihkan dari token di localStorage; /admin menunggu hasilnya sebelum memutuskan.
+  const [sessionChecked, setSessionChecked] = useState(!getAuthToken());
   const [notifications, setNotifications] = useState<NotificationDto[]>([]);
   const [unreadNotifCount, setUnreadNotifCount] = useState(0);
-
-  const [adminKpis, setAdminKpis] = useState<AdminKpisDto | null>(null);
-  const [matchQueue, setMatchQueue] = useState<AdminMatchQueueItemDto[]>([]);
 
   const [selectedRequestId, setSelectedRequestId] = useState<string>('#PENG-2041');
   const [selectedDonorCardId, setSelectedDonorCardId] = useState<string>('dn-1');
@@ -160,6 +161,8 @@ export function App() {
     indicativeScore: null,
   });
 
+  // Bila terisi, alur pengajuan sedang MEREVISI pengajuan lama (PUT), bukan membuat baru.
+  const [revising, setRevising] = useState<{ backendId: string; version: number } | null>(null);
   const [donorDraft, setDonorDraft] = useState<DonorGiftDraft>(DEFAULT_DONOR_DRAFT);
   const [donorPhotoFile, setDonorPhotoFile] = useState<File | null>(null);
   const [dispatchProofFile, setDispatchProofFile] = useState<File | null>(null);
@@ -255,104 +258,20 @@ export function App() {
     }
   }, []);
 
-  const refreshAdminData = useCallback(async () => {
-    const [kpiRes, qDon, qOrg, qCp, qHibah, reqRes, mqRes, aplRes, audRes] =
-      await Promise.allSettled([
-        asakitaApi.adminKpis(),
-        asakitaApi.adminQueue('DONATUR'),
-        asakitaApi.adminQueue('ORGANISASI'),
-        asakitaApi.adminQueue('CP'),
-        asakitaApi.adminQueue('HIBAH'),
-        asakitaApi.adminListAidRequests(),
-        asakitaApi.adminMatchQueue(),
-        asakitaApi.adminAppeals(),
-        asakitaApi.adminAuditLog(),
-      ]);
-
-    if (kpiRes.status === 'fulfilled') setAdminKpis(kpiRes.value);
-    const mergedKyc: KycApplicant[] = [
-      ...(qOrg.status === 'fulfilled'
-        ? qOrg.value.map((x) => mapQueueItemToKyc(x, 'ORGANISASI'))
-        : []),
-      ...(qCp.status === 'fulfilled' ? qCp.value.map((x) => mapQueueItemToKyc(x, 'CP')) : []),
-      ...(qDon.status === 'fulfilled'
-        ? qDon.value.map((x) => mapQueueItemToKyc(x, 'DONATUR'))
-        : []),
-      ...(qHibah.status === 'fulfilled'
-        ? qHibah.value.map((x) => ({
-            id: shortCode('HIB', x.id),
-            backendType: 'HIBAH' as const,
-            backendId: x.id,
-            fullName: x.label,
-            initials: 'HIB',
-            role: 'donatur' as const,
-            phone: '-',
-            district: String(x.extra?.kind ?? 'BARANG'),
-            docType: 'FOTO_HIBAH',
-            submittedAt: formatShortDate(x.waitingSince),
-            status: 'menunggu' as const,
-          }))
-        : []),
-    ];
-    if (
-      qOrg.status === 'fulfilled' ||
-      qCp.status === 'fulfilled' ||
-      qDon.status === 'fulfilled' ||
-      qHibah.status === 'fulfilled'
-    ) {
-      setKycQueue(mergedKyc);
-    }
-    if (reqRes.status === 'fulfilled') {
-      setRequests(
-        reqRes.value.map((r) => ({
-          id: shortCode('PENG', r.id),
-          backendId: r.id,
-          itemId: r.itemName.toLowerCase(),
-          itemName: r.itemName,
-          subtitle: `${r.organizationName} • ${r.qtyRequested} unit`,
-          status:
-            r.status === 'DIAJUKAN'
-              ? 'diajukan'
-              : r.status === 'TERVERIFIKASI' || r.status === 'DALAM_PROSES'
-              ? 'dikurasi'
-              : r.status === 'TERPENUHI'
-              ? 'selesai'
-              : r.status === 'PERLU_REVISI'
-              ? 'perlu_perbaikan'
-              : 'ditolak',
-          statusLabel: r.status,
-          date: formatShortDate(r.createdAt),
-          familyCount: r.qtyRequested,
-          urgency: r.urgency === 'MENDESAK' ? 'Mendesak' : r.urgency === 'MINGGU_INI' ? 'Mingguan' : 'Reguler',
-          reason: `Organisasi ${r.organizationName}`,
-          pickupMethod: 'masjid',
-          pickupLabel: r.organizationName,
-          district: 'Bandung',
-          items: [r.itemName],
-        }))
-      );
-    }
-    if (mqRes.status === 'fulfilled') setMatchQueue(mqRes.value);
-    if (aplRes.status === 'fulfilled') setAppeals(aplRes.value.map(mapAppealToTicket));
-    if (audRes.status === 'fulfilled') setAuditLogs(audRes.value.map(mapAuditLogRow));
-  }, []);
-
   const hydrateFromMe = useCallback(
     async (me: MeDto): Promise<UserRole> => {
       const profile = mapMeToUserProfile(me);
       setUser(profile);
       setBeConnected(true);
       await refreshNotifications();
-      if (profile.role === 'admin') {
-        await refreshAdminData();
-      } else if (profile.role === 'donatur') {
+      if (profile.role === 'donatur') {
         await refreshDonorData();
       } else if (me.cpMembership) {
         await refreshCpData(profile.district);
       }
       return profile.role;
     },
-    [refreshAdminData, refreshCpData, refreshDonorData, refreshNotifications]
+    [refreshCpData, refreshDonorData, refreshNotifications]
   );
 
   // Restore existing session on load if token exists
@@ -360,10 +279,16 @@ export function App() {
     if (!getAuthToken()) return;
     asakitaApi
       .me()
-      .then((me) => hydrateFromMe(me))
+      .then(async (me) => {
+        const role = await hydrateFromMe(me);
+        // Sesi masih aktif: lewati splash/onboarding/halaman masuk dan langsung ke beranda peran.
+        const entryScreens: ScreenId[] = ['splash', 'onboarding-1', 'onboarding-2', 'onboarding-3', 'welcome', 'login'];
+        setScreen((s) => (entryScreens.includes(s) ? (role === 'donatur' ? 'donor-home' : 'home') : s));
+      })
       .catch(() => {
         setAuthToken(null);
-      });
+      })
+      .finally(() => setSessionChecked(true));
   }, [hydrateFromMe]);
 
   // Apply accessibility large-text CSS variable (125%)
@@ -388,23 +313,6 @@ export function App() {
     setPrevScreen(screen);
     setSimFlag(flag);
     setScreen(next);
-  };
-
-  const appendAuditLog = (
-    title: string,
-    description: string,
-    tone: AuditLogEntry['tone'] = 'blue'
-  ) => {
-    setAuditLogs((prev) => [
-      {
-        id: `log-${Date.now()}-${prev.length}`,
-        title,
-        description,
-        timestamp: 'Baru saja',
-        tone,
-      },
-      ...prev,
-    ]);
   };
 
   const activeQuotaUsed =
@@ -445,7 +353,8 @@ export function App() {
     }
     if (req.status === 'perlu_perbaikan') {
       navigate('needs-revision');
-    } else if (req.status === 'ditolak') {
+    } else if (req.status === 'ditolak' && req.backendStatus !== 'DIBATALKAN') {
+      // Pengajuan yang dibatalkan sendiri tidak bisa dibanding; tampilkan statusnya saja.
       navigate('appeal');
     } else {
       navigate('track');
@@ -458,6 +367,7 @@ export function App() {
       return;
     }
     setCatalogCategory('Semua');
+    setRevising(null);
     navigate('catalog');
   };
 
@@ -513,6 +423,24 @@ export function App() {
         attachmentFileIds.push(uploaded.fileId);
       }
 
+      if (revising) {
+        await asakitaApi.reviseAidRequest(revising.backendId, {
+          catalogItemId: draft.item.id,
+          qtyRequested: draft.qtyRequested ?? draft.familyCount,
+          beneficiaries: draft.familyCount,
+          vulnerableCount: draft.vulnerableCount ?? Math.max(0, draft.familyCount - 1),
+          urgency: mapFrontendUrgency(draft.urgency),
+          reasonText: draft.reason,
+          honestyDeclared: true,
+          attachmentFileIds,
+          version: revising.version,
+        });
+        setSelectedRequestId(shortCode('PENG', revising.backendId));
+        setRevising(null);
+        await refreshCpData(user.district);
+        navigate('request-submitted');
+        return;
+      }
       const created = await asakitaApi.createAidRequest({
         catalogItemId: draft.item.id,
         qtyRequested: draft.qtyRequested ?? draft.familyCount,
@@ -529,48 +457,24 @@ export function App() {
       return;
     }
 
-    const newId = `#PENG-${2042 + requests.length - INITIAL_REQUESTS.length}`;
-    const pickupLabel =
-      draft.pickupMethod === 'masjid'
-        ? 'Titik Masjid Al-Amanah'
-        : draft.pickupMethod === 'kurir'
-        ? 'Kurir Relawan'
-        : 'Alamat Tepat (Sitr)';
-
-    const newReq: AidRequest = {
-      id: newId,
-      itemId: draft.item.id,
-      itemName: draft.item.name,
-      subtitle: draft.item.shortDesc,
-      status: 'diajukan',
-      statusLabel: 'Menunggu Kurasi Admin',
-      date: '15 Des 2026',
-      familyCount: draft.familyCount,
-      urgency: draft.urgency,
-      reason: draft.reason,
-      pickupMethod: draft.pickupMethod,
-      pickupLabel,
-      district: draft.district,
-      items: draft.item.contents,
-    };
-
-    setRequests((prev) => [newReq, ...prev]);
-    setSelectedRequestId(newId);
-    navigate('request-submitted');
+    throw new Error('Anda harus masuk sebagai CP organisasi untuk mengirim pengajuan.');
   };
 
   const handleCompleteReceipt = async (
     rating: number,
     feedback: string,
-    photoFile?: File | null
+    photoFile: File | null,
+    extra: { qtyOk: boolean; fitOk: boolean; qtyReceived: number }
   ) => {
-    if (getAuthToken() && selectedRequest?.activeShipmentId) {
+    if (!getAuthToken() || !selectedRequest?.activeShipmentId) {
+      throw new Error('Sesi berakhir atau pengiriman tidak ditemukan. Silakan masuk ulang.');
+    }
+    if (!photoFile) throw new Error('Foto bukti terima wajib diunggah.');
+    {
       const shipmentId = selectedRequest.activeShipmentId;
-      const fileToUpload = photoFile ?? createSamplePngBlob();
-      const ct =
-        photoFile?.type === 'image/jpeg' ? 'image/jpeg' : 'image/png';
+      const ct = photoFile.type === 'image/jpeg' ? 'image/jpeg' : 'image/png';
       const uploaded = await uploadFileTwoStep({
-        file: fileToUpload,
+        file: photoFile,
         contentType: ct,
         kind: 'BUKTI_TERIMA',
         subjectType: 'PENGIRIMAN',
@@ -578,40 +482,27 @@ export function App() {
       });
       await asakitaApi.confirmReceipt(shipmentId, {
         photoFileIds: [uploaded.fileId],
-        qtyOk: true,
-        fitOk: true,
-        qtyReceived: selectedRequest.qtyRequested ?? selectedRequest.familyCount,
+        qtyOk: extra.qtyOk,
+        fitOk: extra.fitOk,
+        qtyReceived: extra.qtyReceived,
         rating,
-        prayer: feedback,
-        prayerPublic: true,
+        prayer: feedback.trim() || undefined,
+        prayerPublic: feedback.trim() ? true : undefined,
       });
       await refreshCpData(user.district);
       navigate('confirm-done');
-      return;
     }
-
-    setRequests((prev) =>
-      prev.map((r) =>
-        r.id === selectedRequest.id
-          ? {
-              ...r,
-              status: 'selesai',
-              statusLabel: 'Tuntas & Terverifikasi',
-              rating,
-              feedback,
-            }
-          : r
-      )
-    );
-    navigate('confirm-done');
   };
 
   const handleSubmitDonation = async () => {
-    if (getAuthToken() && user.id) {
-      const fileToUpload = donorPhotoFile ?? createSamplePngBlob();
-      const ct = donorPhotoFile?.type === 'image/jpeg' ? 'image/jpeg' : 'image/png';
+    if (!getAuthToken() || !user.id) {
+      throw new Error('Anda harus masuk sebagai Donatur untuk menawarkan hibah.');
+    }
+    if (!donorPhotoFile) throw new Error('Foto hibah wajib diunggah (minimal 1 foto).');
+    {
+      const ct = donorPhotoFile.type === 'image/jpeg' ? 'image/jpeg' : 'image/png';
       const uploaded = await uploadFileTwoStep({
-        file: fileToUpload,
+        file: donorPhotoFile,
         contentType: ct,
         kind: 'FOTO_HIBAH',
         subjectType: 'DONATUR',
@@ -695,46 +586,46 @@ export function App() {
       : selectedRequest;
 
   if (screen === 'admin') {
+    if (!sessionChecked) {
+      return <div className="min-h-[100dvh] flex items-center justify-center text-sm">Memeriksa sesi…</div>;
+    }
+    if (user.role !== 'admin' || !getAuthToken()) {
+      // Tanpa sesi Admin, /admin selalu diarahkan ke halaman masuk.
+      return (
+        <div className="min-h-[100dvh] w-full flex items-center justify-center md:py-2">
+          <MobileFrame darkStatusBar={false}>
+            <div className="px-4 py-2 bg-[#FEF3C7] text-[#92400E] text-[11px] font-bold text-center shrink-0">
+              Halaman Admin hanya untuk akun Admin. Silakan masuk dengan akun Admin.
+            </div>
+            <LoginScreen
+              phone=""
+              onLoginSubmit={async (loginPhone, password) => {
+                const session = await asakitaApi.login(loginPhone, password);
+                if (session.stepUpRequired && session.stepUpChallengeId) {
+                  return { role: 'admin', stepUpRequired: true, stepUpChallengeId: session.stepUpChallengeId };
+                }
+                const me = await asakitaApi.me();
+                const resolvedRole = await hydrateFromMe(me);
+                return { role: resolvedRole, stepUpRequired: false };
+              }}
+              onStepUpSubmit={async (challengeId, code) => {
+                await asakitaApi.stepUpVerify(challengeId, code);
+                await hydrateFromMe(await asakitaApi.me());
+              }}
+              onLoginSuccess={(role) => {
+                if (role !== 'admin') navigate(role === 'donatur' ? 'donor-home' : 'home');
+              }}
+              onNavigate={(s) => navigate(s)}
+            />
+          </MobileFrame>
+          <DevOtpInbox />
+        </div>
+      );
+    }
     return (
       <>
-        <AdminDashboard
-          requests={requests}
-          donorCards={donorCards}
-          kycQueue={kycQueue}
-          appeals={appeals}
-          auditLogs={auditLogs}
-          adminKpis={adminKpis}
-          matchQueue={matchQueue}
-          onRefreshAdmin={refreshAdminData}
-          onUpdateKyc={(id, status, note) =>
-            setKycQueue((prev) =>
-              prev.map((k) => (k.id === id ? { ...k, status, note } : k))
-            )
-          }
-          onUpdateRequestStatus={(id, status, statusLabel, curatorNote) =>
-            setRequests((prev) =>
-              prev.map((r) =>
-                r.id === id ? { ...r, status, statusLabel, curatorNote } : r
-              )
-            )
-          }
-          onUpdateAppeal={(id, status) =>
-            setAppeals((prev) => prev.map((a) => (a.id === id ? { ...a, status } : a)))
-          }
-          onLogAudit={appendAuditLog}
-          onSwitchToUser={(target) => {
-            setUser((u) => ({
-              ...u,
-              role: target.startsWith('donor') ? 'donatur' : 'penerima',
-            }));
-            navigate(target);
-          }}
-          onLogout={handleLogout}
-        />
-        <DemoToolkit
-          currentScreen={screen}
-          onJump={(target, flag) => navigate(target, flag ?? null)}
-        />
+        <AdminConsole adminName={user.fullName} adminId={user.id} onLogout={() => void handleLogout()} />
+        <DevOtpInbox corner="right" />
       </>
     );
   }
@@ -825,7 +716,7 @@ export function App() {
                   role: u.role,
                 }));
               }
-              navigate('kyc');
+              navigate(inviteToken ? 'accept-invitation' : 'kyc');
             }}
           />
         )}
@@ -958,7 +849,9 @@ export function App() {
             }}
             onLoginSuccess={(role) => {
               setUser((u) => ({ ...u, role }));
-              if (role === 'admin') {
+              if (inviteToken && role !== 'admin') {
+                navigate('accept-invitation');
+              } else if (role === 'admin') {
                 navigate('admin');
               } else if (role === 'donatur') {
                 navigate('donor-home');
@@ -1072,10 +965,25 @@ export function App() {
         )}
         {screen === 'needs-revision' && selectedRequest && (
           <NeedsRevisionScreen
-            request={requests.find((r) => r.status === 'perlu_perbaikan') ?? selectedRequest}
+            request={selectedRequest}
             onBack={() => navigate('history')}
             onAppeal={() => navigate('appeal')}
-            onReapply={() => navigate('request-docs')}
+            onReapply={async () => {
+              // Muat isi pengajuan lama ke formulir, lalu kirim sebagai revisi (status kembali DIAJUKAN).
+              if (!selectedRequest.backendId) return;
+              const d = await asakitaApi.getAidRequest(selectedRequest.backendId);
+              setRevising({ backendId: d.id, version: d.version });
+              setDraft((prev) => ({
+                ...prev,
+                item: catalogItems.find((c) => c.id === d.item.id) ?? prev.item,
+                familyCount: d.beneficiaries,
+                qtyRequested: d.qtyRequested,
+                vulnerableCount: d.vulnerableCount,
+                urgency: d.urgency === 'MENDESAK' ? 'Mendesak' : d.urgency === 'MINGGU_INI' ? 'Mingguan' : 'Reguler',
+                reason: d.reasonText,
+              }));
+              navigate('request-detail');
+            }}
           />
         )}
         {screen === 'confirm-receipt' && selectedRequest && (
@@ -1111,6 +1019,34 @@ export function App() {
                 body: notes,
               });
               return created.id;
+            }}
+          />
+        )}
+        {screen === 'org-members' && (
+          <OrgMembersScreen
+            onBack={() => navigate('profile')}
+            onCompleteDocs={() => navigate('accept-invitation')}
+            onLeftOrganization={async () => {
+              const me = await asakitaApi.me();
+              await hydrateFromMe(me);
+              navigate('home');
+            }}
+          />
+        )}
+        {screen === 'accept-invitation' && (inviteToken || getAuthToken()) && (
+          <AcceptInvitationScreen
+            token={inviteToken}
+            onLogin={() => navigate('login')}
+            onRegister={() => navigate('register')}
+            onDismiss={() => {
+              clearInvite();
+              navigate(getAuthToken() ? (user.role === 'donatur' ? 'donor-home' : 'home') : 'welcome');
+            }}
+            onFinished={async () => {
+              clearInvite();
+              const me = await asakitaApi.me();
+              await hydrateFromMe(me);
+              navigate('home');
             }}
           />
         )}
@@ -1305,11 +1241,10 @@ export function App() {
             onRetake={() => navigate('donor-contact', 'donor-photo-modal')}
             onSubmit={async () => {
               if (getAuthToken() && selectedDonorCard?.shipmentId) {
-                const fileToUpload = dispatchProofFile ?? createSamplePngBlob();
-                const ct =
-                  dispatchProofFile?.type === 'image/jpeg' ? 'image/jpeg' : 'image/png';
+                if (!dispatchProofFile) throw new Error('Pilih foto bukti kirim terlebih dahulu.');
+                const ct = dispatchProofFile.type === 'image/jpeg' ? 'image/jpeg' : 'image/png';
                 const uploaded = await uploadFileTwoStep({
-                  file: fileToUpload,
+                  file: dispatchProofFile,
                   contentType: ct,
                   kind: 'BUKTI_KIRIM',
                   subjectType: 'PENGIRIMAN',
@@ -1354,6 +1289,7 @@ export function App() {
         {screen === 'donor-pdp' && <DonorPdpScreen onBack={() => navigate('donor-profile')} />}
       </MobileFrame>
 
+      <DevOtpInbox />
       <DemoToolkit
         currentScreen={screen}
         onJump={(target, flag) => {
