@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { ContactAdminLink } from '../components/HelpCenter';
 import {
   ArrowRight,
   Camera,
@@ -39,7 +40,11 @@ interface RegisterProps {
   forceValidationError?: boolean;
   onClearError?: () => void;
   onBack: () => void;
-  onSubmit: (payload: { password: string; districtId: string }) => Promise<void> | void;
+  onSubmit: (payload: {
+    password: string;
+    districtId: string;
+    ageConfirmed: boolean;
+  }) => Promise<void> | void;
 }
 
 export const RegisterScreen: React.FC<RegisterProps> = ({
@@ -58,9 +63,11 @@ export const RegisterScreen: React.FC<RegisterProps> = ({
   onBack,
   onSubmit,
 }) => {
-  const [password, setPassword] = useState('amanah123');
+  // UX-01 & UX-02: semua nilai awal kosong, persetujuan opt-in eksplisit
+  const [password, setPassword] = useState('');
   const [showPass, setShowPass] = useState(false);
-  const [consent, setConsent] = useState(true);
+  const [consent, setConsent] = useState(false);
+  const [ageConfirmed, setAgeConfirmed] = useState(false);
   const [districtModal, setDistrictModal] = useState(false);
   const [districtQuery, setDistrictQuery] = useState('');
   const [tempDistrict, setTempDistrict] = useState(district);
@@ -86,8 +93,16 @@ export const RegisterScreen: React.FC<RegisterProps> = ({
       setLocalError('Lengkapi nama, nomor WhatsApp, dan sandi minimal 8 karakter (huruf & angka).');
       return;
     }
+        if (phone.length < 10 || phone.length > 13) {
+      setLocalError('Nomor WhatsApp harus 10 sampai 13 digit angka.');
+      return;
+    }
     if (!consent) {
       setLocalError('Persetujuan UU PDP diperlukan untuk melanjutkan.');
+      return;
+    }
+    if (!ageConfirmed) {
+      setLocalError('Pernyataan usia minimal 18 tahun diperlukan untuk melanjutkan.');
       return;
     }
     setLocalError(null);
@@ -99,7 +114,7 @@ export const RegisterScreen: React.FC<RegisterProps> = ({
         districts.find((d) => d.name === district || `${d.name}, ${d.regency}` === district)?.id ||
         districts[0]?.id ||
         'DEV-CIBIRU';
-      await onSubmit({ password, districtId: resolvedDistrictId });
+      await onSubmit({ password, districtId: resolvedDistrictId, ageConfirmed });
     } catch (err) {
       const msg = err instanceof ApiError ? err.message : 'Gagal mendaftar. Periksa koneksi backend.';
       setLocalError(msg);
@@ -160,24 +175,30 @@ export const RegisterScreen: React.FC<RegisterProps> = ({
             type="text"
             value={fullName}
             onChange={(e) => setFullName(e.target.value)}
-            placeholder="Siti Aminah"
+            placeholder="Nama lengkap sesuai KTP"
             className="w-full px-3 py-2.5 rounded-xl border border-[#DCE3DF] text-xs font-semibold focus:outline-none focus:border-[#147A42]"
           />
-          <p className="text-[10.5px] text-[#147A42] font-semibold mt-1">
-            Tampilan Donatur: {initials || 'S.A.'}
-          </p>
+          {/* UX-01: pratinjau inisial hanya relevan untuk Donatur */}
+          {role === 'donatur' && initials && (
+            <p className="text-[10.5px] text-[#147A42] font-semibold mt-1">
+              Tampilan Donatur: {initials}
+            </p>
+          )}
         </div>
 
         <div>
           <label className="block text-[11px] font-bold text-[#2B3D32] mb-1">No. WhatsApp</label>
           <input
-            type="tel"
-            value={phone}
-            onChange={(e) => {
-              setPhone(e.target.value);
+              type="tel"
+              inputMode="numeric"
+              maxLength={13}
+              value={phone}
+              onChange={(e) => {
+            // hanya angka, maksimal 13 digit
+              setPhone(e.target.value.replace(/\D/g, '').slice(0, 13));
               onClearError?.();
-            }}
-            placeholder="0857-9910-2211"
+              }}
+            placeholder="Contoh: 081234567890"
             className={`w-full px-3 py-2.5 rounded-xl border text-xs font-semibold focus:outline-none ${
               forceValidationError
                 ? 'border-[#EF4444] bg-[#FEF2F2]'
@@ -215,6 +236,7 @@ export const RegisterScreen: React.FC<RegisterProps> = ({
               type={showPass ? 'text' : 'password'}
               value={password}
               onChange={(e) => setPassword(e.target.value)}
+              placeholder="Minimal 8 karakter (huruf & angka)"
               className="w-full px-3 py-2.5 pr-9 rounded-xl border border-[#DCE3DF] text-xs font-semibold focus:outline-none focus:border-[#147A42]"
             />
             <button
@@ -243,15 +265,35 @@ export const RegisterScreen: React.FC<RegisterProps> = ({
           <div>
             <p className="text-[11px] font-bold text-[#16221B]">Persetujuan UU PDP</p>
             <p className="text-[10.5px] text-[#55695E] leading-relaxed mt-0.5">
-              Saya menyetujui data sensitif hanya untuk verifikasi Admin, terenkripsi &amp;
-              disamarkan ke Donatur.
+              Saya menyetujui data pribadi saya diproses untuk verifikasi Admin (terenkripsi
+              &amp; disamarkan ke Donatur), dan nomor WhatsApp saya dipakai penyedia WhatsApp
+              pihak ketiga untuk mengirim OTP dan notifikasi.
             </p>
           </div>
         </label>
 
+        {/* UX-02: pernyataan usia minimal 18 tahun (SKPL FR-008) */}
+        <label
+          className={`flex items-start gap-2.5 p-3 rounded-xl border cursor-pointer ${
+            !ageConfirmed && showErr
+              ? 'bg-[#FEF2F2] border-[#FCA5A5]'
+              : 'bg-[#F5FAF7] border-[#DCEADF]'
+          }`}
+        >
+          <input
+            type="checkbox"
+            checked={ageConfirmed}
+            onChange={(e) => setAgeConfirmed(e.target.checked)}
+            className="mt-0.5 accent-[#147A42] w-4 h-4 rounded"
+          />
+          <p className="text-[10.5px] text-[#55695E] leading-relaxed">
+            Saya menyatakan berusia minimal 18 tahun.
+          </p>
+        </label>
+
         <button
           type="submit"
-          disabled={submitting}
+          disabled={submitting || !consent || !ageConfirmed}
           className="w-full py-3.5 rounded-xl bg-[#147A42] disabled:opacity-60 text-white font-bold text-sm flex items-center justify-center gap-2 shadow-sm active:scale-[0.99] transition cursor-pointer"
         >
           <span>{submitting ? 'Mengirim OTP...' : showErr ? 'Lengkapi & Coba Lagi' : 'Lanjut Verifikasi OTP'}</span>
@@ -394,7 +436,8 @@ export const OtpScreen: React.FC<{
 
   const handleVerify = async () => {
     const code = digits.join('');
-    if (code.length < 4 || code === '0000') {
+    // UX-12: hapus blokir kode '0000'; validitas kode ditentukan oleh backend
+    if (code.length < 4) {
       setOtpError(true);
       setAttemptsLeft((a) => Math.max(0, a - 1));
       return;
@@ -445,9 +488,9 @@ export const OtpScreen: React.FC<{
             Masukkan kode 4 digit yang dikirim ke WhatsApp{' '}
             <span className="font-bold text-[#16221B]">{maskedPhone}</span>
           </p>
-          {otpChallengeId && (
+          {import.meta.env.DEV && otpChallengeId && (
             <p className="text-[10.5px] text-[#147A42] font-semibold mt-1">
-              Mode Dev: cek log terminal backend untuk kode OTP 4 digit.
+              Mode Dev: kode OTP muncul di kotak "WA simulasi" di pojok kiri bawah.
             </p>
           )}
         </div>
@@ -574,12 +617,13 @@ export const KycScreen: React.FC<{
   onSubmit,
 }) => {
   const [blurryModal, setBlurryModal] = useState(forceBlurryModal);
-  const [orgName, setOrgName] = useState('Posko Peduli Warga');
+  // UX-04: data organisasi dikosongkan
+  const [orgName, setOrgName] = useState('');
   const [categoryCode, setCategoryCode] = useState(
     orgCategories[0]?.code || 'DAPUR_UMUM_POSKO'
   );
-  const [addressLine, setAddressLine] = useState('Jl. Cibiru Hilir No. 12, RT 02/RW 05');
-  const [positionTitle, setPositionTitle] = useState('Ketua Posko');
+  const [addressLine, setAddressLine] = useState('');
+  const [positionTitle, setPositionTitle] = useState('');
   const [ktpFile, setKtpFile] = useState<File | null>(null);
   const [orgDocFile, setOrgDocFile] = useState<File | null>(null);
   const [suratCpFile, setSuratCpFile] = useState<File | null>(null);
@@ -596,7 +640,24 @@ export const KycScreen: React.FC<{
     }
   }, [orgCategories, categoryCode]);
 
+  // UX-04: tombol kirim hanya aktif bila semua data dan berkas nyata sudah terisi
+  const canSubmit =
+    role === 'donatur'
+      ? Boolean(ktpFile)
+      : Boolean(
+          ktpFile &&
+            orgDocFile &&
+            suratCpFile &&
+            orgName.trim() &&
+            addressLine.trim() &&
+            positionTitle.trim()
+        );
+
   const handleKycSubmit = async () => {
+    if (!canSubmit) {
+      setErrorMsg('Lengkapi seluruh data dan berkas yang diwajibkan.');
+      return;
+    }
     setErrorMsg(null);
     setSubmitting(true);
     try {
@@ -611,7 +672,13 @@ export const KycScreen: React.FC<{
         suratCpFile,
       });
     } catch (err) {
-      setErrorMsg(err instanceof ApiError ? err.message : 'Gagal mengirim verifikasi berkas.');
+      setErrorMsg(
+        err instanceof ApiError
+          ? err.message
+          : err instanceof Error
+          ? err.message
+          : 'Gagal mengirim verifikasi berkas.'
+      );
     } finally {
       setSubmitting(false);
     }
@@ -623,7 +690,7 @@ export const KycScreen: React.FC<{
 
       <div className="flex-1 p-4 space-y-3 overflow-y-auto">
         <div>
-          <h2 className="text-[19px] font-extrabold text-[#16221B]">Aman, hanya untuk kurator.</h2>
+          <h2 className="text-[19px] font-extrabold text-[#16221B]">Aman, hanya untuk Admin.</h2>
           <p className="text-xs text-[#5C7064] mt-0.5">
             Siapkan dokumen yang jelas. Identitas tidak tampil di kartu donatur.
           </p>
@@ -687,9 +754,10 @@ export const KycScreen: React.FC<{
               <span>AES-256</span>
             </div>
             <p className="text-[11px] font-extrabold mt-0.5">KARTU TANDA PENDUDUK</p>
-            <p className="text-xs font-mono font-bold mt-2 tracking-wider">NIK 3273•••••••••</p>
+            {/* UX-04: tidak lagi menampilkan contoh NIK (SKPL FR-085: NIK tidak disimpan) */}
+            <p className="text-xs font-bold mt-2">Foto KTP untuk verifikasi nama</p>
             <p className="text-[10.5px] text-[#3B5998] mt-1">
-              {ktpFile ? `File dipilih: ${ktpFile.name}` : 'Nama & Alamat terlindungi (Sitr)'}
+              {ktpFile ? `File dipilih: ${ktpFile.name}` : 'Belum ada berkas. NIK tidak disimpan.'}
             </p>
           </div>
           <div className="flex flex-wrap items-center justify-between gap-2 text-[10.5px] text-[#4F6358]">
@@ -724,32 +792,37 @@ export const KycScreen: React.FC<{
                 </label>
               </>
             )}
-            <button
-              type="button"
-              onClick={() => setBlurryModal(true)}
-              className="font-bold text-[#D97706] hover:underline cursor-pointer"
-            >
-              Uji foto buram
-            </button>
+            {import.meta.env.DEV && (
+              <button
+                type="button"
+                onClick={() => setBlurryModal(true)}
+                className="font-bold text-[#D97706] hover:underline cursor-pointer"
+              >
+                Uji foto buram
+              </button>
+            )}
           </div>
         </div>
 
-        <div className="rounded-xl border border-[#E1E8E4] bg-[#F9FBFA] p-3 flex items-center justify-between gap-3">
-          <div>
-            <p className="text-xs font-extrabold text-[#16221B]">
-              Mode Anonim: Hamba Allah{' '}
-              <span className="text-[#147A42]">{anonymousMode ? 'ON' : 'OFF'}</span>
-            </p>
-            <p className="text-[10.5px] text-[#5C7064] mt-0.5">
-              Opsional untuk Donatur. Anda dapat mengubahnya nanti.
-            </p>
+        {/* UX-04: mode anonim "Hamba Allah" khusus Donatur */}
+        {role === 'donatur' && (
+          <div className="rounded-xl border border-[#E1E8E4] bg-[#F9FBFA] p-3 flex items-center justify-between gap-3">
+            <div>
+              <p className="text-xs font-extrabold text-[#16221B]">
+                Mode Anonim: Hamba Allah{' '}
+                <span className="text-[#147A42]">{anonymousMode ? 'ON' : 'OFF'}</span>
+              </p>
+              <p className="text-[10.5px] text-[#5C7064] mt-0.5">
+                Opsional untuk Donatur. Anda dapat mengubahnya nanti.
+              </p>
+            </div>
+            <ToggleSwitch
+              checked={anonymousMode}
+              onChange={setAnonymousMode}
+              label="Mode Anonim Hamba Allah"
+            />
           </div>
-          <ToggleSwitch
-            checked={anonymousMode}
-            onChange={setAnonymousMode}
-            label="Mode Anonim Hamba Allah"
-          />
-        </div>
+        )}
 
         <div className="rounded-xl bg-[#F2F5F3] px-3 py-2 flex items-center gap-2 text-[10.5px] text-[#4E6156]">
           <Shield className="w-3.5 h-3.5 text-[#147A42] shrink-0" />
@@ -760,12 +833,12 @@ export const KycScreen: React.FC<{
 
         <button
           type="button"
-          disabled={submitting}
+          disabled={submitting || !canSubmit}
           onClick={handleKycSubmit}
           className="w-full py-3.5 rounded-xl bg-[#147A42] disabled:opacity-60 text-white font-bold text-sm flex items-center justify-center gap-2 shadow-sm cursor-pointer"
         >
           <Camera className="w-4 h-4" />
-          <span>{submitting ? 'Mengunggah & Mengirim...' : 'Ambil Foto & Kirim'}</span>
+          <span>{submitting ? 'Mengunggah & Mengirim...' : 'Kirim Verifikasi'}</span>
         </button>
       </div>
 
@@ -880,8 +953,9 @@ export const LoginScreen: React.FC<{
   onLoginSuccess,
   onNavigate,
 }) => {
-  const [identifier, setIdentifier] = useState(phone || '+6281100000201');
-  const [password, setPassword] = useState('AsakitaDev123');
+  // UX-03: kredensial awal dikosongkan
+  const [identifier, setIdentifier] = useState(phone);
+  const [password, setPassword] = useState('');
   const [showPass, setShowPass] = useState(false);
   const [loginError, setLoginError] = useState(forceLoginError);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -900,7 +974,7 @@ export const LoginScreen: React.FC<{
   }, [forcePendingModal]);
 
   const executeLogin = async (loginPhone: string, loginPass: string) => {
-    if (!loginPhone.trim() || loginPass.length < 4) {
+    if (!loginPhone.trim() || loginPass.length < 8) {
       setLoginError(true);
       setErrorMessage('Periksa nomor WhatsApp atau kata sandi Anda.');
       return;
@@ -985,7 +1059,7 @@ export const LoginScreen: React.FC<{
                 setLoginError(false);
                 setErrorMessage(null);
               }}
-              placeholder="+6281100000201"
+              placeholder="Nomor WhatsApp Anda"
               className="w-full px-3 py-2.5 rounded-xl border border-[#DCE3DF] text-xs font-semibold focus:outline-none focus:border-[#147A42]"
             />
           </div>
@@ -1001,6 +1075,7 @@ export const LoginScreen: React.FC<{
                   setLoginError(false);
                   setErrorMessage(null);
                 }}
+                placeholder="Kata sandi Anda"
                 className={`w-full px-3 py-2.5 pr-9 rounded-xl border text-xs font-semibold focus:outline-none ${
                   loginError
                     ? 'border-[#EF4444] bg-[#FEF2F2]'
@@ -1040,46 +1115,52 @@ export const LoginScreen: React.FC<{
           >
             {submitting ? 'Memproses...' : loginError ? 'Perbaiki & Masuk' : 'Masuk Sekarang'}
           </button>
+          <div className="text-center">
+            <ContactAdminLink />
+          </div>
         </form>
 
-        <div className="rounded-xl bg-[#F5F8F6] border border-[#E4EBE7] p-3 space-y-2">
-          <div className="flex items-center justify-center gap-1.5 text-[10.5px] font-bold text-[#486053]">
-            <Sparkles className="w-3.5 h-3.5 text-[#147A42]" />
-            <span>Login cepat akun Seed (pakai sandi di atas)</span>
+        {/* UX-03: panel login cepat akun Seed hanya muncul saat development */}
+        {import.meta.env.DEV && (
+          <div className="rounded-xl bg-[#F5F8F6] border border-[#E4EBE7] p-3 space-y-2">
+            <div className="flex items-center justify-center gap-1.5 text-[10.5px] font-bold text-[#486053]">
+              <Sparkles className="w-3.5 h-3.5 text-[#147A42]" />
+              <span>Login cepat akun Seed (isi dulu sandi di atas)</span>
+            </div>
+            <div className="grid grid-cols-3 gap-1.5">
+              <button
+                type="button"
+                onClick={() => {
+                  setIdentifier('+6281100000201');
+                  void executeLogin('+6281100000201', password);
+                }}
+                className="py-2 rounded-lg bg-white border border-[#CFE3D6] text-[11px] font-bold text-[#147A42] hover:bg-[#EAF6EF] cursor-pointer"
+              >
+                Penerima
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setIdentifier('+6281100000101');
+                  void executeLogin('+6281100000101', password);
+                }}
+                className="py-2 rounded-lg bg-white border border-[#CFE3D6] text-[11px] font-bold text-[#147A42] hover:bg-[#EAF6EF] cursor-pointer"
+              >
+                Donatur
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setIdentifier('+6281100000901');
+                  void executeLogin('+6281100000901', password);
+                }}
+                className="py-2 rounded-lg bg-[#16221B] text-[11px] font-bold text-white hover:bg-[#147A42] cursor-pointer"
+              >
+                Admin
+              </button>
+            </div>
           </div>
-          <div className="grid grid-cols-3 gap-1.5">
-            <button
-              type="button"
-              onClick={() => {
-                setIdentifier('+6281100000201');
-                void executeLogin('+6281100000201', password);
-              }}
-              className="py-2 rounded-lg bg-white border border-[#CFE3D6] text-[11px] font-bold text-[#147A42] hover:bg-[#EAF6EF] cursor-pointer"
-            >
-              Penerima
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setIdentifier('+6281100000101');
-                void executeLogin('+6281100000101', password);
-              }}
-              className="py-2 rounded-lg bg-white border border-[#CFE3D6] text-[11px] font-bold text-[#147A42] hover:bg-[#EAF6EF] cursor-pointer"
-            >
-              Donatur
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setIdentifier('+6281100000901');
-                void executeLogin('+6281100000901', password);
-              }}
-              className="py-2 rounded-lg bg-[#16221B] text-[11px] font-bold text-white hover:bg-[#147A42] cursor-pointer"
-            >
-              Admin
-            </button>
-          </div>
-        </div>
+        )}
       </div>
 
       <button
@@ -1097,7 +1178,9 @@ export const LoginScreen: React.FC<{
       >
         <form onSubmit={handleVerifyStepUp} className="space-y-3">
           <p className="text-xs text-[#55695E]">
-            Admin wajib verifikasi OTP step-up. Di mode development, cek terminal backend untuk kode OTP 4 digit.
+            Admin wajib verifikasi OTP step-up.
+            {import.meta.env.DEV &&
+              ' Di mode development, cek terminal backend untuk kode OTP 4 digit.'}
           </p>
           {stepUpErr && <ErrorAlert title="OTP Step-Up Gagal" message={stepUpErr} />}
           <input
@@ -1124,14 +1207,12 @@ export const LoginScreen: React.FC<{
           setPendingModal(false);
           onClosePendingModal?.();
         }}
-        title="Akun Masih Diverifikasi Kurator"
+        title="Akun Masih Diverifikasi Admin"
       >
         <div className="flex flex-col items-center text-center space-y-3">
           <HeartLock3D size={86} />
           <div className="w-full rounded-xl bg-[#F7F9F8] border border-[#E4EBE7] p-3 text-left">
-            <p className="text-xs font-extrabold text-[#147A42]">
-              #AKN-901 • Menunggu Verifikasi Admin
-            </p>
+            <p className="text-xs font-extrabold text-[#147A42]">Menunggu Verifikasi Admin</p>
             <p className="text-[11px] text-[#55695E] mt-1 leading-relaxed">
               Mohon tunggu maksimal 24 jam. Kami mengirimkan kabar melalui WhatsApp.
             </p>
@@ -1180,10 +1261,13 @@ export const ForgotPasswordScreen: React.FC<{
   const [otpChallengeId, setOtpChallengeId] = useState<string | null>(null);
   const [otpSent, setOtpSent] = useState(false);
   const [otp, setOtp] = useState('');
-  const [newPass, setNewPass] = useState('amanah2026');
+  // UX-12: kata sandi baru dikosongkan
+  const [newPass, setNewPass] = useState('');
   const [showPass, setShowPass] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+
+  const passOk = /^(?=.*[A-Za-z])(?=.*\d).{8,72}$/.test(newPass);
 
   const handleRequestOtp = async () => {
     setErr(null);
@@ -1232,6 +1316,7 @@ export const ForgotPasswordScreen: React.FC<{
             type="tel"
             value={wa}
             onChange={(e) => setWa(e.target.value)}
+            placeholder="Nomor WhatsApp Anda"
             className="w-full px-3 py-2.5 rounded-xl border border-[#DCE3DF] text-xs font-semibold focus:outline-none focus:border-[#147A42]"
           />
           <button
@@ -1239,7 +1324,11 @@ export const ForgotPasswordScreen: React.FC<{
             onClick={handleRequestOtp}
             className="w-full mt-2 py-2.5 rounded-xl bg-[#EEF8F2] border border-[#CFE3D6] text-[#147A42] text-xs font-bold cursor-pointer"
           >
-            {otpSent ? 'Kode OTP Terkirim ✓ (cek terminal BE)' : 'Kirim Kode OTP'}
+            {otpSent
+              ? import.meta.env.DEV
+                ? 'Kode OTP Terkirim ✓ (cek terminal BE)'
+                : 'Kode OTP Terkirim ✓'
+              : 'Kirim Kode OTP'}
           </button>
         </div>
 
@@ -1261,6 +1350,7 @@ export const ForgotPasswordScreen: React.FC<{
               type={showPass ? 'text' : 'password'}
               value={newPass}
               onChange={(e) => setNewPass(e.target.value)}
+              placeholder="Minimal 8 karakter (huruf & angka)"
               className="w-full px-3 py-2.5 pr-9 rounded-xl border border-[#DCE3DF] text-xs font-semibold focus:outline-none focus:border-[#147A42]"
             />
             <button
@@ -1271,6 +1361,13 @@ export const ForgotPasswordScreen: React.FC<{
               {showPass ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
             </button>
           </div>
+          <p
+            className={`text-[10.5px] mt-1 font-semibold ${
+              passOk ? 'text-[#147A42]' : 'text-[#6B7E73]'
+            }`}
+          >
+            {passOk ? '✓ Syarat sandi terpenuhi' : 'Minimal 8 karakter, memuat huruf dan angka'}
+          </p>
         </div>
 
         <div className="rounded-xl bg-[#F4F8F5] border border-[#E1E8E4] p-3">
@@ -1282,7 +1379,7 @@ export const ForgotPasswordScreen: React.FC<{
 
         <button
           type="button"
-          disabled={submitting}
+          disabled={submitting || !otpSent || otp.trim().length < 4 || !passOk}
           onClick={handleConfirmReset}
           className="w-full py-3.5 rounded-xl bg-[#147A42] disabled:opacity-60 text-white font-bold text-sm shadow-sm cursor-pointer"
         >

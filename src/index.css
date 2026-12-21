@@ -7,18 +7,47 @@
     --asakita-green-light: #eaf6ef;
     --asakita-bg: #f7f9f8;
     --asakita-scale: 1;
+    /* Token Design System Figma "ASA KITA" */
+    --ak-emerald: #0b6e3d;
+    --ak-vibrant: #16a34a;
+    --ak-mint: #e7f6ec;
+    --ak-cream: #faf3ea;
+    --ak-ink: #182b23;
+    --ak-muted: #65736c;
+    --ak-blush: #fbeae7;
+    --ak-ice: #eaf2fb;
+    --ak-butter: #fbf6e3;
+    --ak-lavender: #f3eefa;
+    --ak-tangerine: #f97316;
+    --ak-crimson: #dc2626;
   }
 
   html {
-    font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+    /* Inter untuk teks isi; Plus Jakarta Sans untuk judul & teks tebal (lihat di bawah). */
+    font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
     font-size: calc(15px * var(--asakita-scale));
   }
 
   body {
     margin: 0;
-    background: #eef2ef;
-    color: #16221b;
+    background: var(--ak-cream);
+    color: var(--ak-ink);
   }
+
+  h1,
+  h2,
+  h3,
+  h4,
+  .font-bold,
+  .font-extrabold,
+  .font-semibold,
+  .font-display {
+    font-family: 'Plus Jakarta Sans', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  }
+}
+
+.font-mono-code {
+  font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
 }
 
 .asakita-gradient {

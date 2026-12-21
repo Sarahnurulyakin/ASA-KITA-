@@ -3,8 +3,6 @@ import {
   Camera,
   Check,
   FileCheck2,
-  MessageCircle,
-  Phone,
   Star,
 } from 'lucide-react';
 import {
@@ -13,10 +11,63 @@ import {
   ParcelPhotoIllustration,
   WarningTriangle3D,
 } from '../components/Illustrations';
-import { ErrorAlert, ModalSheet, RouteMapCard, TopHeader } from '../components/ui/Primitives';
+import { ErrorAlert, ModalSheet, TopHeader } from '../components/ui/Primitives';
 import { asakitaApi, ShipmentViewDto } from '../api/asakitaApi';
+import { ProofReuploadCard } from '../components/ProofReupload';
 import { ApiError } from '../api/client';
+import { errorText } from '../api/labels';
 import { AidRequest, ScreenId } from '../types/asakita';
+
+/**
+ * Status penyaluran untuk CP. Semua status dibaca dari BE (pengajuan + pengiriman aktif),
+ * dan layar selalu menjawab: "sekarang menunggu siapa, dan apa yang harus saya lakukan?"
+ */
+const CP_STEPS = ['Diajukan', 'Diverifikasi', 'Dicocokkan', 'Ongkir', 'Dikirim', 'Diterima', 'Selesai'];
+
+function cpStage(request: AidRequest, shipment: ShipmentViewDto | null): {
+  step: number;
+  title: string;
+  body: string;
+  action?: 'approve-fee' | 'confirm-receipt';
+} {
+  const raw = request.backendStatus ?? '';
+  if (raw === 'DIAJUKAN' || request.status === 'diajukan')
+    return { step: 0, title: 'Menunggu verifikasi Admin', body: 'Admin sedang memeriksa pengajuan Anda. Anda akan diberi tahu lewat notifikasi.' };
+  if (raw === 'TERPENUHI' || request.status === 'selesai')
+    return { step: 6, title: 'Pengajuan terpenuhi', body: 'Terima kasih. Transaksi sudah diselesaikan Admin.' };
+  if (!shipment) {
+    if (raw === 'DALAM_PROSES')
+      return { step: 2, title: 'Menunggu persetujuan donatur', body: 'Admin sudah mencocokkan pengajuan Anda dengan donatur. Donatur sedang memutuskan.' };
+    return { step: 1, title: 'Menunggu dicocokkan dengan donatur', body: 'Pengajuan sudah terverifikasi. Admin akan mencarikan hibah yang cocok.' };
+  }
+  switch (shipment.status) {
+    case 'MENUNGGU_RINCIAN':
+      return { step: 2, title: 'Donatur setuju, rincian kirim sedang disiapkan', body: shipment.method === 'METODE_1' ? 'Donatur sedang mengisi cara pengiriman.' : 'Admin ASA KITA sedang menyiapkan kurir dan ongkir.' };
+    case 'MENUNGGU_PERSETUJUAN_ONGKIR':
+    case 'MENUNGGU_PERSETUJUAN_ULANG':
+      return { step: 3, title: 'Anda perlu menyetujui ongkir', body: 'Barang belum bisa dikirim sebelum Anda menyetujui atau menolak ongkir di bawah.', action: 'approve-fee' };
+    case 'SIAP_DIKIRIM':
+    case 'KURIR_DIPESAN':
+      return { step: 4, title: 'Siap dikirim', body: shipment.method === 'METODE_1' ? 'Donatur akan segera mengirim barang.' : 'Kurir sudah/akan dipesan oleh ASA KITA.' };
+    case 'DIKIRIM':
+      return { step: 4, title: 'Barang dalam perjalanan', body: 'Saat barang tiba, konfirmasi penerimaan dengan foto bukti.', action: 'confirm-receipt' };
+    case 'DITERIMA':
+      return { step: 5, title: 'Penerimaan tercatat', body: 'Admin sedang memeriksa bukti terima Anda untuk menyelesaikan transaksi.' };
+    case 'SELESAI':
+      return { step: 6, title: 'Selesai', body: 'Transaksi tuntas. Terima kasih.' };
+    default:
+      return { step: 1, title: shipment.displayLabel, body: 'Pengiriman ini dihentikan. Admin akan mencarikan donatur lain bila memungkinkan.' };
+  }
+}
+
+/** Status BE yang masih boleh dibatalkan CP (T-REQ-07). */
+const CANCELLABLE = ['DIAJUKAN', 'PERLU_REVISI', 'TERVERIFIKASI', 'DALAM_PROSES'];
+const CANCEL_REASONS = [
+  { code: 'KEBUTUHAN_TERPENUHI_PIHAK_LAIN', label: 'Sudah terpenuhi dari pihak lain' },
+  { code: 'KEBUTUHAN_BERUBAH', label: 'Kebutuhan berubah' },
+  { code: 'SALAH_INPUT', label: 'Salah mengisi pengajuan' },
+  { code: 'LAINNYA', label: 'Alasan lain' },
+];
 
 export const TrackScreen: React.FC<{
   request: AidRequest;
@@ -24,9 +75,34 @@ export const TrackScreen: React.FC<{
   onConfirmReceipt: () => void;
   onRefresh?: () => void;
 }> = ({ request, onBack, onConfirmReceipt, onRefresh }) => {
-  const [courierModal, setCourierModal] = useState(false);
   const [shipment, setShipment] = useState<ShipmentViewDto | null>(null);
+  const [loadErr, setLoadErr] = useState<string | null>(null);
   const [quoteActionMsg, setQuoteActionMsg] = useState<string | null>(null);
+  const [rejectReason, setRejectReason] = useState('ONGKIR_TERLALU_MAHAL');
+  const [busy, setBusy] = useState(false);
+  const [cancelOpen, setCancelOpen] = useState(false);
+  const [cancelReason, setCancelReason] = useState(CANCEL_REASONS[0].code);
+  const [cancelErr, setCancelErr] = useState<string | null>(null);
+  const canCancel =
+    !!request.backendId &&
+    CANCELLABLE.includes(request.backendStatus ?? '') &&
+    !request.activeShipmentId;
+
+  const doCancel = async () => {
+    if (!request.backendId) return;
+    setBusy(true);
+    setCancelErr(null);
+    try {
+      await asakitaApi.cancelAidRequest(request.backendId, cancelReason);
+      setCancelOpen(false);
+      onRefresh?.();
+      onBack();
+    } catch (e) {
+      setCancelErr(errorText(e));
+    } finally {
+      setBusy(false);
+    }
+  };
 
   useEffect(() => {
     if (!request.activeShipmentId) {
@@ -39,8 +115,8 @@ export const TrackScreen: React.FC<{
       .then((s) => {
         if (active) setShipment(s);
       })
-      .catch(() => {
-        // ignore fallback
+      .catch((e) => {
+        if (active) setLoadErr(e instanceof ApiError ? e.message : 'Gagal memuat status pengiriman.');
       });
     return () => {
       active = false;
@@ -50,167 +126,173 @@ export const TrackScreen: React.FC<{
   const handleQuoteDecision = async (approve: boolean) => {
     if (!shipment?.pendingQuote) return;
     setQuoteActionMsg(null);
+    setBusy(true);
     try {
       if (approve) {
-        await asakitaApi.approveQuote(
-          shipment.id,
-          shipment.pendingQuote.id,
-          shipment.pendingQuote.version
-        );
-        setQuoteActionMsg('Ongkir disetujui! Pengiriman siap diproses.');
+        await asakitaApi.approveQuote(shipment.id, shipment.pendingQuote.id, shipment.pendingQuote.version);
+        setQuoteActionMsg('Ongkir disetujui. Pengiriman siap diproses.');
       } else {
-        await asakitaApi.rejectQuote(
-          shipment.id,
-          shipment.pendingQuote.id,
-          'ONGKIR_TERLALU_MAHAL'
-        );
-        setQuoteActionMsg('Penawaran ongkir ditolak.');
+        await asakitaApi.rejectQuote(shipment.id, shipment.pendingQuote.id, rejectReason);
+        setQuoteActionMsg('Ongkir ditolak. Pengirim akan mengajukan rincian baru.');
       }
-      const updated = await asakitaApi.getShipment(shipment.id);
-      setShipment(updated);
+      setShipment(await asakitaApi.getShipment(shipment.id));
       onRefresh?.();
     } catch (e) {
       setQuoteActionMsg(e instanceof ApiError ? e.message : 'Gagal memproses keputusan ongkir.');
+    } finally {
+      setBusy(false);
     }
   };
 
-  const steps = [
-    { label: 'Diajukan', done: true },
-    { label: 'Dikurasi', done: request.status !== 'diajukan' },
-    { label: 'Disalurkan', done: request.status === 'dikirim' || request.status === 'selesai' },
-    { label: 'Diterima', done: request.status === 'selesai' },
-  ];
-
-  const courier = request.courier ?? {
-    name: 'Pak Budi',
-    role: 'Relawan Mitra',
-    rating: 4.9,
-    vehicle: 'Kendaraan Motor',
-    post: 'Masjid Al-Amanah',
-    phone: '0812-3456-7890',
-  };
+  const stage = cpStage(request, shipment);
 
   return (
     <div className="flex-1 bg-[#F7F9F8] flex flex-col relative">
       <div className="asakita-gradient text-white rounded-b-[28px] pb-5 pt-1 px-2 text-center shadow-sm">
         <TopHeader title="Status Penyaluran" light onBack={onBack} />
         <div className="flex flex-col items-center px-4 mt-1">
-          <GroceryBag3D size={78} />
-          <h2 className="text-xl font-extrabold mt-1">
-            {request.status === 'selesai'
-              ? 'Selesai!'
-              : request.status === 'dikirim'
-              ? 'Dikirim!'
-              : 'Diajukan!'}
-          </h2>
+          <GroceryBag3D size={70} />
+          <h2 className="text-lg font-extrabold mt-1">{request.itemName}</h2>
           <span className="mt-1 px-3 py-0.5 rounded-full bg-black/15 text-[10.5px] font-bold">
             {request.id} • {request.statusLabel}
           </span>
+          {/* Status stepper (komponen Figma): Diajukan → Verifikasi → Dikirim → Selesai */}
+          <div className="mt-3 w-full grid grid-cols-4 gap-1 p-1 rounded-full bg-black/15 text-[10.5px] font-semibold">
+            {[
+              { label: 'Diajukan', from: 0 },
+              { label: 'Verifikasi', from: 1 },
+              { label: 'Dikirim', from: 4 },
+              { label: 'Selesai', from: 6 },
+            ].map((p, i, arr) => {
+              const active = stage.step >= p.from && (i === arr.length - 1 || stage.step < arr[i + 1].from);
+              const done = stage.step >= p.from;
+              return (
+                <span
+                  key={p.label}
+                  className={`py-1.5 rounded-full ${
+                    active ? 'bg-white text-[#0B6E3D] font-bold' : done ? 'text-white' : 'text-white/55'
+                  }`}
+                >
+                  {p.label}
+                </span>
+              );
+            })}
+          </div>
         </div>
       </div>
 
       <div className="flex-1 p-4 space-y-3 overflow-y-auto">
         <div className="bg-white rounded-2xl p-3.5 border border-[#E5EBE7] asakita-card-shadow">
-          <p className="text-xs font-extrabold text-[#16221B] mb-3">Progres Penyaluran</p>
-          <div className="grid grid-cols-4 gap-1 text-center">
-            {steps.map((st, idx) => (
-              <div key={st.label} className="flex flex-col items-center relative">
-                {idx < steps.length - 1 && (
-                  <span
-                    className={`absolute top-3 left-1/2 w-full h-0.5 ${
-                      steps[idx + 1].done ? 'bg-[#147A42]' : 'bg-[#DCE3DF]'
-                    }`}
-                  />
-                )}
+          <p className="text-xs font-extrabold text-[#16221B] mb-3">Progres</p>
+          <ol className="space-y-1.5">
+            {CP_STEPS.map((label, idx) => (
+              <li key={label} className="flex items-center gap-2 text-[11.5px]">
                 <span
-                  className={`relative z-10 w-6.5 h-6.5 rounded-full flex items-center justify-center text-[11px] font-bold ${
-                    st.done
+                  className={`w-5 h-5 rounded-full flex items-center justify-center text-[10px] font-bold ${
+                    idx < stage.step || stage.step === 6
                       ? 'bg-[#147A42] text-white'
-                      : 'bg-[#F0F4F1] text-[#7D8F84] border border-[#D4DFD8]'
+                      : idx === stage.step
+                      ? 'bg-[#FEF3C7] text-[#B45309] border border-[#F59E0B]'
+                      : 'bg-[#F0F4F1] text-[#7D8F84]'
                   }`}
                 >
-                  {st.done ? <Check className="w-3.5 h-3.5" /> : idx + 1}
+                  {idx < stage.step || stage.step === 6 ? <Check className="w-3 h-3" /> : idx + 1}
                 </span>
-                <span
-                  className={`text-[10px] font-bold mt-1.5 ${
-                    st.done ? 'text-[#147A42]' : 'text-[#7A8C82]'
-                  }`}
-                >
-                  {st.label}
-                </span>
-              </div>
+                <span className={idx === stage.step ? 'font-extrabold text-[#16221B]' : 'text-[#5B6E63]'}>{label}</span>
+              </li>
             ))}
-          </div>
+          </ol>
         </div>
 
-        <RouteMapCard caption={`${courier.post} → ${request.district.split(',')[0]}`} />
+        <div
+          className={`rounded-2xl p-3.5 border ${
+            stage.action ? 'bg-[#FFFBEB] border-[#FDE68A]' : 'bg-[#EEF8F2] border-[#CFE3D6]'
+          }`}
+        >
+          <p className={`text-[10.5px] font-bold ${stage.action ? 'text-[#B45309]' : 'text-[#147A42]'}`}>
+            {stage.action ? 'PERLU TINDAKAN ANDA' : 'SEKARANG'}
+          </p>
+          <p className="text-sm font-extrabold text-[#16221B] mt-0.5">{stage.title}</p>
+          <p className="text-[11.5px] text-[#3B4F43] mt-1 leading-relaxed">{stage.body}</p>
+        </div>
 
-        <div className="bg-white rounded-2xl p-3.5 border border-[#E5EBE7] asakita-card-shadow flex items-center justify-between">
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-full bg-[#EAF6EF] text-[#147A42] font-extrabold text-xs flex items-center justify-center">
-              PB
-            </div>
-            <div>
-              <p className="text-xs font-extrabold text-[#16221B]">
-                {courier.name} • {courier.role}
+        {loadErr && <ErrorAlert title="Status pengiriman" message={loadErr} />}
+        <ProofReuploadCard
+          shipmentId={shipment?.id}
+          shipment={shipment}
+          onReplaced={() => {
+            if (shipment) void asakitaApi.getShipment(shipment.id).then(setShipment);
+          }}
+        />
+
+        {shipment && (
+          <div className="bg-white rounded-2xl p-3.5 border border-[#E5EBE7] asakita-card-shadow space-y-1 text-[11.5px]">
+            <p className="text-xs font-extrabold text-[#16221B] mb-1">Detail pengiriman</p>
+            <p>
+              <b>Barang:</b> {shipment.item.name} · {shipment.item.qtyAllocated} {shipment.item.unit}
+            </p>
+            <p>
+              <b>Dari:</b> {shipment.donor?.label ?? 'Donatur'} ·{' '}
+              {shipment.method === 'METODE_1' ? 'dikirim donatur' : 'diatur ASA KITA'}
+            </p>
+            {shipment.courier?.name && (
+              <p>
+                <b>Kurir:</b> {shipment.courier.name}
+                {shipment.courier.trackingNo ? ` · resi ${shipment.courier.trackingNo}` : ''}
               </p>
-              <p className="text-[11px] text-[#5B6E63] mt-0.5">
-                {courier.rating} ★ • {courier.vehicle}
+            )}
+            {shipment.approvedFee !== null && (
+              <p>
+                <b>Ongkir disetujui:</b> Rp{shipment.approvedFee.toLocaleString('id-ID')}
               </p>
-            </div>
+            )}
+            {shipment.eta && (
+              <p>
+                <b>Perkiraan tiba:</b> {new Date(shipment.eta).toLocaleString('id-ID')}
+              </p>
+            )}
           </div>
-          <button
-            type="button"
-            onClick={() => setCourierModal(true)}
-            aria-label="Hubungi Kurir"
-            className="w-9 h-9 rounded-full bg-[#EAF6EF] text-[#147A42] flex items-center justify-center hover:bg-[#D7EEE0] cursor-pointer"
-          >
-            <Phone className="w-4 h-4" />
-          </button>
-        </div>
+        )}
 
-        <div className="bg-white rounded-2xl p-3.5 border border-[#E5EBE7] asakita-card-shadow space-y-2">
-          <p className="text-xs font-extrabold text-[#16221B]">Barang dalam Paket</p>
-          <div className="flex flex-wrap gap-1.5">
-            {request.items.map((item) => (
-              <span
-                key={item}
-                className="px-2.5 py-1 rounded-full bg-[#F3F7F4] border border-[#DCE5DF] text-[11px] font-semibold text-[#234130]"
-              >
-                {item}
-              </span>
-            ))}
-          </div>
-          {shipment && (
-            <p className="text-[11px] text-[#147A42] font-bold pt-1">
-              Status Pengiriman: {shipment.displayLabel} • Donatur: {shipment.donor?.label ?? 'Donatur Anonim'}
+        {stage.action === 'approve-fee' && shipment?.pendingQuote && (
+          <div className="bg-white rounded-2xl p-3.5 border border-[#FDE68A] space-y-2">
+            <p className="text-xs font-extrabold text-[#B45309]">Persetujuan ongkir</p>
+            <p className="text-[11.5px] text-[#78350F]">
+              {shipment.pendingQuote.courierService ?? 'Kurir'} • <b>Rp{shipment.pendingQuote.amount.toLocaleString('id-ID')}</b>
+              <br />
+              Cara bayar:{' '}
+              {shipment.pendingQuote.paymentMode === 'BAYAR_DI_TUJUAN'
+                ? 'dibayar organisasi saat barang tiba'
+                : 'dibayar organisasi saat kurir dipesan'}
+              <br />
+              Batas keputusan: {new Date(shipment.pendingQuote.deadline).toLocaleString('id-ID')}
             </p>
-          )}
-        </div>
-
-        {shipment?.pendingQuote && (
-          <div className="bg-[#FFFBEB] rounded-2xl p-3.5 border border-[#FDE68A] space-y-2">
-            <p className="text-xs font-extrabold text-[#B45309]">
-              Persetujuan Ongkir Diperlukan
-            </p>
-            <p className="text-[11px] text-[#78350F]">
-              Kurir: {shipment.pendingQuote.courierService ?? 'Kurir'} • Biaya Rp
-              {shipment.pendingQuote.amount.toLocaleString('id-ID')} ({shipment.pendingQuote.paymentMode})
-            </p>
+            <select
+              value={rejectReason}
+              onChange={(e) => setRejectReason(e.target.value)}
+              className="w-full px-2 py-1.5 rounded-lg border border-[#E5EBE7] text-[11px]"
+              aria-label="Alasan bila menolak"
+            >
+              <option value="ONGKIR_TERLALU_MAHAL">Bila menolak: ongkir terlalu mahal</option>
+              <option value="TIDAK_ADA_DANA">Bila menolak: organisasi tidak punya dana</option>
+              <option value="JADWAL_TIDAK_SESUAI">Bila menolak: jadwal tidak sesuai</option>
+            </select>
             <div className="grid grid-cols-2 gap-2 pt-1">
               <button
                 type="button"
-                onClick={() => void handleQuoteDecision(true)}
-                className="py-2 rounded-xl bg-[#147A42] text-white text-xs font-bold cursor-pointer"
+                disabled={busy}
+                onClick={() => void handleQuoteDecision(false)}
+                className="py-2 rounded-xl border border-[#DC2626] text-[#DC2626] text-xs font-bold cursor-pointer disabled:opacity-50"
               >
-                Setujui Ongkir
+                Tolak
               </button>
               <button
                 type="button"
-                onClick={() => void handleQuoteDecision(false)}
-                className="py-2 rounded-xl border border-[#DC2626] text-[#DC2626] text-xs font-bold cursor-pointer"
+                disabled={busy}
+                onClick={() => void handleQuoteDecision(true)}
+                className="py-2 rounded-xl bg-[#147A42] text-white text-xs font-bold cursor-pointer disabled:opacity-50"
               >
-                Tolak
+                Setujui ongkir
               </button>
             </div>
           </div>
@@ -220,60 +302,75 @@ export const TrackScreen: React.FC<{
             {quoteActionMsg}
           </div>
         )}
-      </div>
-
-      <div className="p-4 bg-white border-t border-[#E5EBE7]">
-        <button
-          type="button"
-          onClick={onConfirmReceipt}
-          className="w-full py-3.5 rounded-xl bg-[#147A42] text-white font-bold text-sm shadow-sm cursor-pointer"
-        >
-          Konfirmasi Barang Diterima
-        </button>
-      </div>
-
-      <ModalSheet
-        open={courierModal}
-        onClose={() => setCourierModal(false)}
-        title="Hubungi Kurir"
-        position="bottom"
-      >
-        <div className="space-y-4">
-          <div className="flex items-center gap-3 p-3 rounded-xl bg-[#F7F9F8] border border-[#E5EBE7]">
-            <div className="w-10 h-10 rounded-full bg-[#147A42] text-white font-extrabold text-xs flex items-center justify-center">
-              PB
-            </div>
-            <div>
-              <p className="text-xs font-extrabold text-[#16221B]">
-                {courier.name} • {courier.role}
-              </p>
-              <p className="text-[11px] text-[#5B6E63] mt-0.5">
-                Kurir &amp; Relawan Aktif • {courier.post}. Hanya menerima chat/telepon terkait
-                pengantaran.
-              </p>
-            </div>
-          </div>
-          <div className="space-y-2">
-            <a
-              href={`https://wa.me/62${courier.phone.replace(/\D/g, '').slice(1)}`}
-              target="_blank"
-              rel="noreferrer"
-              className="w-full py-3 rounded-xl bg-[#147A42] text-white font-bold text-sm flex items-center justify-center gap-2"
-            >
-              <MessageCircle className="w-4 h-4" />
-              <span>WhatsApp Relawan</span>
-            </a>
+        {canCancel && (
+          <div className="rounded-2xl bg-white border border-[#ECEFEA] p-3.5">
+            <p className="text-xs font-extrabold text-[#182B23]">Kebutuhan sudah terpenuhi?</p>
+            <p className="text-[10.5px] text-[#65736C] mt-0.5">
+              Batalkan pengajuan agar bantuan dialihkan ke yang lebih membutuhkan. Bisa dilakukan sebelum donatur
+              menyetujui pengiriman.
+            </p>
             <button
               type="button"
-              onClick={() => setCourierModal(false)}
-              className="w-full py-3 rounded-xl border border-[#DCE3DF] text-[#147A42] font-bold text-sm flex items-center justify-center gap-2 cursor-pointer"
+              onClick={() => {
+                setCancelErr(null);
+                setCancelOpen(true);
+              }}
+              className="mt-2.5 w-full py-2.5 rounded-xl bg-[#FBEAE7] text-[#A32B2B] text-xs font-bold cursor-pointer"
             >
-              <Phone className="w-4 h-4" />
-              <span>Telepon ({courier.phone})</span>
+              Batalkan pengajuan
             </button>
           </div>
+        )}
+      </div>
+
+      <ModalSheet open={cancelOpen} onClose={() => setCancelOpen(false)} title="Batalkan pengajuan?">
+        <p className="text-[11.5px] text-[#65736C] -mt-1 mb-3">
+          Pengajuan {request.itemName}{request.qtyRequested ? ` (${request.qtyRequested} ${request.unit ?? ''})` : ''} akan ditutup. Pengajuan yang dibatalkan tidak bisa dibuka lagi;
+          bila masih butuh, ajukan baru.
+        </p>
+        <label className="block text-[11px] font-bold text-[#182B23] mb-1">Alasan</label>
+        <select
+          value={cancelReason}
+          onChange={(e) => setCancelReason(e.target.value)}
+          className="w-full h-11 px-3 rounded-[14px] bg-[#F8FAF9] border border-[#ECEFEA] text-[12.5px]"
+        >
+          {CANCEL_REASONS.map((r) => (
+            <option key={r.code} value={r.code}>
+              {r.label}
+            </option>
+          ))}
+        </select>
+        {cancelErr && <p className="mt-2 text-[11px] font-semibold text-[#DC2626]">{cancelErr}</p>}
+        <div className="mt-4 flex gap-2">
+          <button
+            type="button"
+            onClick={() => setCancelOpen(false)}
+            className="flex-1 h-11 rounded-[14px] bg-[#F3F4F2] text-[12px] font-bold cursor-pointer"
+          >
+            Tidak jadi
+          </button>
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => void doCancel()}
+            className="flex-1 h-11 rounded-[14px] bg-[#DC2626] disabled:opacity-50 text-white text-[12px] font-bold cursor-pointer"
+          >
+            {busy ? 'Membatalkan…' : 'Ya, batalkan'}
+          </button>
         </div>
       </ModalSheet>
+
+      {stage.action === 'confirm-receipt' && (
+        <div className="p-4 bg-white border-t border-[#E5EBE7]">
+          <button
+            type="button"
+            onClick={onConfirmReceipt}
+            className="w-full py-3.5 rounded-xl bg-[#147A42] text-white font-bold text-sm shadow-sm cursor-pointer"
+          >
+            Konfirmasi Barang Diterima
+          </button>
+        </div>
+      )}
     </div>
   );
 };
@@ -339,16 +436,20 @@ export const ConfirmReceiptScreen: React.FC<{
   forceValidationError?: boolean;
   onClearError?: () => void;
   onBack: () => void;
-  onComplete: (rating: number, message: string, photoFile?: File | null) => Promise<void> | void;
+  onComplete: (
+    rating: number,
+    message: string,
+    photoFile: File | null,
+    extra: { qtyOk: boolean; fitOk: boolean; qtyReceived: number }
+  ) => Promise<void> | void;
 }> = ({ request, forceValidationError = false, onClearError, onBack, onComplete }) => {
-  const [hasPhoto, setHasPhoto] = useState(!forceValidationError);
+  const [hasPhoto, setHasPhoto] = useState(false);
+  const [qtyReceived, setQtyReceived] = useState<number>(request.qtyRequested ?? request.familyCount);
   const [photoFile, setPhotoFile] = useState<File | null>(null);
   const [matchItems, setMatchItems] = useState(!forceValidationError);
   const [goodCondition, setGoodCondition] = useState(!forceValidationError);
   const [rating, setRating] = useState(5);
-  const [message, setMessage] = useState(
-    'Semoga berkah selalu, terima kasih banyak kepada para dermawan.'
-  );
+  const [message, setMessage] = useState('');
   const [showError, setShowError] = useState(forceValidationError);
   const [apiErr, setApiErr] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
@@ -362,7 +463,8 @@ export const ConfirmReceiptScreen: React.FC<{
     }
   }, [forceValidationError]);
 
-  const isValid = hasPhoto && matchItems && goodCondition;
+  // Foto wajib (BE: 1–3 foto bukti). Centang sesuai/layak dikirim apa adanya ke BE.
+  const isValid = hasPhoto && !!photoFile && qtyReceived >= 0;
 
   const handleConfirm = async () => {
     if (!isValid) {
@@ -374,7 +476,7 @@ export const ConfirmReceiptScreen: React.FC<{
     onClearError?.();
     setSubmitting(true);
     try {
-      await onComplete(rating, message, photoFile);
+      await onComplete(rating, message, photoFile, { qtyOk: matchItems, fitOk: goodCondition, qtyReceived });
     } catch (err) {
       setApiErr(err instanceof ApiError ? err.message : 'Gagal mengirim konfirmasi penerimaan.');
     } finally {
@@ -438,19 +540,36 @@ export const ConfirmReceiptScreen: React.FC<{
                 message="Unggah bukti foto serah terima sebelum menyelesaikan."
               />
             )}
-            <button
-              type="button"
-              onClick={() => {
-                setHasPhoto(true);
-                setShowError(false);
-              }}
-              className="w-full py-5 rounded-2xl border border-dashed border-[#FCA5A5] bg-[#FEF2F2] text-[#B91C1C] flex flex-col items-center justify-center gap-1.5 cursor-pointer"
-            >
+            <label className="w-full py-5 rounded-2xl border border-dashed border-[#FCA5A5] bg-[#FEF2F2] text-[#B91C1C] flex flex-col items-center justify-center gap-1.5 cursor-pointer">
               <Camera className="w-5 h-5" />
-              <span className="text-xs font-extrabold">Unggah Foto Barang</span>
-            </button>
+              <span className="text-xs font-extrabold">Unggah Foto Barang (tanpa wajah)</span>
+              <input
+                type="file"
+                accept="image/jpeg,image/png"
+                className="hidden"
+                onChange={(e) => {
+                  const f = e.target.files?.[0] ?? null;
+                  if (f) {
+                    setPhotoFile(f);
+                    setHasPhoto(true);
+                    setShowError(false);
+                  }
+                }}
+              />
+            </label>
           </div>
         )}
+
+        <label className="block bg-white rounded-xl border border-[#E5EBE7] p-3">
+          <span className="text-xs font-bold text-[#16221B]">Jumlah yang diterima ({request.unit ?? 'unit'})</span>
+          <input
+            type="number"
+            min={0}
+            value={qtyReceived}
+            onChange={(e) => setQtyReceived(Math.max(0, Number(e.target.value)))}
+            className="mt-1 w-full px-2 py-1.5 rounded-lg border border-[#DCE3DF] text-sm"
+          />
+        </label>
 
         <div className="space-y-2">
           <label

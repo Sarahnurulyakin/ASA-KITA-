@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import {
+  Users,
   ChevronRight,
   Edit3,
   Lock,
@@ -10,6 +11,7 @@ import {
 import { CheckBadge3D, GiftBox3D, HeartLock3D } from '../components/Illustrations';
 import { BottomNav, ErrorAlert, ModalSheet, ToggleSwitch, TopHeader } from '../components/ui/Primitives';
 import { DistrictDto } from '../api/asakitaApi';
+import { HelpCenterCard } from '../components/HelpCenter';
 import { ApiError } from '../api/client';
 import { DISTRICTS } from '../data/mockData';
 import { AuditLogEntry, ScreenId, UserProfile } from '../types/asakita';
@@ -51,7 +53,7 @@ export const ProfileScreen: React.FC<{
               {user.initials.replace(/\./g, '')}
             </div>
             <div>
-              <h2 className="text-sm font-extrabold text-[#16221B]">Ibu {user.fullName}</h2>
+              <h2 className="text-sm font-extrabold text-[#16221B]">{user.fullName}</h2>
               <p className="text-[11px] text-[#5B6E63]">{user.phone}</p>
               <span className="inline-flex items-center gap-1 mt-1 px-2 py-0.5 rounded-full bg-[#EAF6EF] text-[#147A42] text-[10px] font-extrabold">
                 <ShieldCheck className="w-3 h-3" /> Terverifikasi Kurator
@@ -96,7 +98,7 @@ export const ProfileScreen: React.FC<{
               <p className="text-xl font-extrabold text-[#B45309]">{monthlyQuotaUsed} / 2</p>
               <HeartLock3D size={36} />
             </div>
-            <p className="text-[11px] font-semibold text-[#4B5D53] mt-1">Kuota Bulan Ini</p>
+            <p className="text-[11px] font-semibold text-[#4B5D53] mt-1">Pengajuan Aktif (maks. 2)</p>
           </div>
           <div className="bg-white rounded-2xl p-3 border border-[#E5EBE7]">
             <div className="flex items-center justify-between">
@@ -122,6 +124,21 @@ export const ProfileScreen: React.FC<{
         </div>
 
         <div className="space-y-2">
+          <button
+            type="button"
+            onClick={() => onNavigate('org-members')}
+            className="w-full bg-white rounded-2xl p-3.5 border border-[#E5EBE7] flex items-center gap-3 text-left hover:border-[#0B6E3D] cursor-pointer"
+          >
+            <span className="w-9 h-9 rounded-xl bg-[#EAF2FB] text-[#284D71] flex items-center justify-center shrink-0">
+              <Users className="w-4.5 h-4.5" />
+            </span>
+            <span className="flex-1">
+              <span className="block text-xs font-extrabold text-[#182B23]">Anggota Organisasi</span>
+              <span className="block text-[10.5px] text-[#65736C]">Undang CP Operasional & atur izinnya</span>
+            </span>
+            <ChevronRight className="w-4 h-4 text-[#65736C]" />
+          </button>
+          <HelpCenterCard role="penerima" />
           <button
             type="button"
             onClick={() => {

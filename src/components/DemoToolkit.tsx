@@ -29,6 +29,9 @@ interface DemoToolkitProps {
 export const DemoToolkit: React.FC<DemoToolkitProps> = ({ currentScreen, onJump }) => {
   const [open, setOpen] = useState(false);
 
+  // Tombol navigator hanya untuk development, hilang otomatis di build produksi
+if (!import.meta.env.DEV) return null;
+
   const flowGroups: {
     label: string;
     items: { title: string; screen: ScreenId; flag?: SimFlag; badge?: string }[];

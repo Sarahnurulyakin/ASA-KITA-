@@ -11,6 +11,8 @@ import {
 } from 'lucide-react';
 import { AidThumbnail, GroceryBag3D, LocationPin3D, WarningTriangle3D } from '../components/Illustrations';
 import { BottomNav, ModalSheet, TopHeader } from '../components/ui/Primitives';
+import { MyAppealsCard } from '../components/MyAppeals';
+import { RoleGuideButton, RoleGuideSheet, useRoleGuide } from '../components/RoleGuide';
 import { NotificationDto } from '../api/asakitaApi';
 import { AID_CATALOG } from '../data/mockData';
 import { AidCategory, AidItem, AidRequest, ScreenId, UserProfile } from '../types/asakita';
@@ -47,6 +49,7 @@ export const ReceiverHomeScreen: React.FC<HomeProps> = ({
   const [searchTerm, setSearchTerm] = useState('');
   const [quotaModal, setQuotaModal] = useState(forceQuotaModal);
   const [notifOpen, setNotifOpen] = useState(false);
+  const guide = useRoleGuide('penerima');
 
   useEffect(() => {
     setQuotaModal(forceQuotaModal);
@@ -55,9 +58,6 @@ export const ReceiverHomeScreen: React.FC<HomeProps> = ({
   const activeRequest =
     requests.find((r) => r.status === 'dikirim' || r.status === 'diajukan' || r.status === 'dikurasi') ??
     requests[0];
-  const activeCount = requests.filter(
-    (r) => r.status === 'dikirim' || r.status === 'diajukan' || r.status === 'dikurasi'
-  ).length;
   const avatarInitials = user.initials.replace(/\./g, '');
 
   const handleQuickPlus = () => {
@@ -85,6 +85,7 @@ export const ReceiverHomeScreen: React.FC<HomeProps> = ({
             </button>
 
             <div className="flex items-center gap-2 relative">
+              <RoleGuideButton onClick={guide.show} />
               <button
                 type="button"
                 onClick={() => setNotifOpen((v) => !v)}
@@ -137,7 +138,7 @@ export const ReceiverHomeScreen: React.FC<HomeProps> = ({
 
           <div className="flex items-center justify-between mt-3.5 gap-2">
             <h2 className="text-[18px] font-extrabold leading-snug max-w-[215px]">
-              Butuh bantuan apa hari ini, Ibu {user.initials}?
+              Butuh bantuan apa hari ini, {user.initials}?
             </h2>
             <div className="shrink-0 -mr-1">
               <GroceryBag3D size={68} />
@@ -163,6 +164,40 @@ export const ReceiverHomeScreen: React.FC<HomeProps> = ({
         </div>
 
         <div className="p-4 space-y-3.5">
+          {/* Status organisasi dari BE: CP harus tahu kenapa belum bisa mengajukan. */}
+          {user.organizationStatus && user.organizationStatus !== 'TERVERIFIKASI' && (
+            <div
+              className={`rounded-2xl p-3.5 border text-[11.5px] ${
+                user.organizationStatus === 'DITOLAK' || user.organizationStatus === 'PERLU_REVISI'
+                  ? 'bg-[#FEF2F2] border-[#FECACA] text-[#7F1D1D]'
+                  : 'bg-[#FFFBEB] border-[#FDE68A] text-[#78350F]'
+              }`}
+            >
+              <p className="font-extrabold text-xs">
+                {user.organizationName ?? 'Organisasi'}:{' '}
+                {{
+                  DRAF: 'belum dikirim untuk verifikasi',
+                  MENUNGGU_VERIFIKASI: 'sedang diverifikasi Admin',
+                  PERLU_REVISI: 'perlu revisi',
+                  DITOLAK: 'ditolak',
+                  DITANGGUHKAN: 'ditangguhkan',
+                }[user.organizationStatus] ?? user.organizationStatus}
+              </p>
+              <p className="mt-0.5">
+                {user.organizationStatus === 'MENUNGGU_VERIFIKASI'
+                  ? 'Anda baru bisa mengajukan kebutuhan setelah organisasi dan CP Utama terverifikasi. Biasanya 1×24 jam.'
+                  : user.organizationStatus === 'DITOLAK'
+                  ? 'Lihat alasan di notifikasi. Anda dapat mengajukan banding dari menu Riwayat.'
+                  : 'Lihat notifikasi untuk detail yang perlu dilengkapi.'}
+              </p>
+            </div>
+          )}
+          {!user.organizationStatus && user.role === 'penerima' && user.id && (
+            <div className="rounded-2xl p-3.5 border bg-[#FFFBEB] border-[#FDE68A] text-[11.5px] text-[#78350F]">
+              <p className="font-extrabold text-xs">Akun Anda belum terhubung ke organisasi</p>
+              <p className="mt-0.5">Lengkapi data organisasi (langkah KYC) agar bisa mengajukan kebutuhan.</p>
+            </div>
+          )}
           {/* Active submission + Quota card */}
           <div className="bg-white rounded-2xl p-3.5 border border-[#E5EBE7] asakita-card-shadow space-y-2.5">
             {activeRequest ? (
@@ -201,8 +236,10 @@ export const ReceiverHomeScreen: React.FC<HomeProps> = ({
 
             <div className="pt-2 border-t border-[#EFF3F0] space-y-1.5">
               <div className="flex items-center justify-between text-[11px] font-bold">
-                <span className="text-[#4B5E53]">Kuota bulan ini: {monthlyQuotaUsed}/2</span>
-                <span className="text-[#147A42]">Pengajuan aktif: {activeCount}</span>
+                <span className="text-[#4B5E53]">Kuota pengajuan aktif: {monthlyQuotaUsed}/2</span>
+                <span className="text-[#147A42]">
+                  {monthlyQuotaUsed >= 2 ? 'Kuota penuh' : `Sisa ${2 - monthlyQuotaUsed} slot`}
+                </span>
               </div>
               <div className="h-1.5 rounded-full bg-[#EAEFEA] overflow-hidden">
                 <div
@@ -303,7 +340,7 @@ export const ReceiverHomeScreen: React.FC<HomeProps> = ({
             Kuota Pengajuan Bulan Ini Penuh (2/2)
           </h3>
           <p className="text-xs text-[#55695E] leading-relaxed">
-            Demi pemerataan bantuan (UU-07), maksimal 2 pengajuan aktif per bulan. Prioritas
+            Demi pemerataan bantuan (UU-07), maksimal 2 pengajuan aktif sekaligus. Prioritas
             berikan kesempatan untuk keluarga lain di zona aman.
           </p>
           <div className="w-full space-y-2 pt-1">
@@ -332,6 +369,7 @@ export const ReceiverHomeScreen: React.FC<HomeProps> = ({
           </div>
         </div>
       </ModalSheet>
+      <RoleGuideSheet role="penerima" open={guide.open} onClose={guide.close} />
     </div>
   );
 };
@@ -527,6 +565,8 @@ export const HistoryScreen: React.FC<{
           </div>
         )}
 
+        <MyAppealsCard />
+
         <div className="space-y-2">
           <p className="text-xs font-extrabold text-[#4E6156]">Sebelumnya</p>
           {filtered.map((req) => (
@@ -544,8 +584,14 @@ export const HistoryScreen: React.FC<{
                   {req.subtitle} • {req.date}
                 </p>
               </div>
-              <span className={`px-2.5 py-1 rounded-full text-[10px] font-extrabold ${badgeStyle(req.status)}`}>
-                {req.status === 'perlu_perbaikan'
+              <span
+                className={`px-2.5 py-1 rounded-full text-[10px] font-extrabold ${
+                  req.backendStatus === 'DIBATALKAN' ? 'bg-[#F3F4F2] text-[#65736C]' : badgeStyle(req.status)
+                }`}
+              >
+                {req.backendStatus === 'DIBATALKAN'
+                  ? 'Dibatalkan'
+                  : req.status === 'perlu_perbaikan'
                   ? 'Perbaikan'
                   : req.status === 'dikirim'
                   ? 'Dikirim'
