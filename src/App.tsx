@@ -126,7 +126,6 @@ export function App() {
   const [prevScreen, setPrevScreen] = useState<ScreenId>('welcome');
   const [simFlag, setSimFlag] = useState<SimFlag>(null);
 
-  const [beConnected, setBeConnected] = useState(false);
   const [districts, setDistricts] = useState<DistrictDto[]>([]);
   const [rawCatalog, setRawCatalog] = useState<CatalogItemDto[]>([]);
   const [catalogItems, setCatalogItems] = useState<AidItem[]>(AID_CATALOG);
@@ -175,9 +174,8 @@ export function App() {
       asakitaApi.getDistricts(),
       asakitaApi.getCatalogItems(),
       asakitaApi.getOrgCategories(),
-    ]).then(([healthRes, distRes, catRes, orgCatRes]) => {
+    ]).then(([, distRes, catRes, orgCatRes]) => {
       if (!active) return;
-      if (healthRes.status === 'fulfilled') setBeConnected(true);
       if (distRes.status === 'fulfilled' && distRes.value.length > 0) {
         setDistricts(distRes.value);
         const first = distRes.value[0];
@@ -262,7 +260,6 @@ export function App() {
     async (me: MeDto): Promise<UserRole> => {
       const profile = mapMeToUserProfile(me);
       setUser(profile);
-      setBeConnected(true);
       await refreshNotifications();
       if (profile.role === 'donatur') {
         await refreshDonorData();
@@ -314,6 +311,19 @@ export function App() {
     setSimFlag(flag);
     setScreen(next);
   };
+
+  // PWA: saat koneksi putus, tampilkan layar "Sinyal putus" (Admin tidak dialihkan agar konsol tetap terbuka).
+  useEffect(() => {
+    const goOffline = () => {
+      if (screen === 'offline' || screen === 'admin') return;
+      setPrevScreen(screen);
+      setSimFlag(null);
+      setScreen('offline');
+    };
+    if (!navigator.onLine) goOffline();
+    window.addEventListener('offline', goOffline);
+    return () => window.removeEventListener('offline', goOffline);
+  }, [screen]);
 
   const activeQuotaUsed =
     orgQuotaActive !== null
@@ -633,12 +643,6 @@ export function App() {
   return (
     <div className="min-h-[100dvh] w-full flex items-center justify-center md:py-2">
       <MobileFrame darkStatusBar={isDarkStatus}>
-        {beConnected && (
-          <div className="px-4 py-0.5 bg-[#EAF6EF] text-[#147A42] text-[9.5px] font-bold text-center border-b border-[#D4E8DC] shrink-0">
-            API Terhubung ({user.activeBackendRole ?? 'Publik'})
-          </div>
-        )}
-
         {/* FASE 0 */}
         {screen === 'splash' && <SplashScreen onNavigate={(s) => navigate(s)} />}
         {screen === 'onboarding-1' && <OnboardingScreen step={1} onNavigate={(s) => navigate(s)} />}
