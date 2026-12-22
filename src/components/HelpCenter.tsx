@@ -8,7 +8,7 @@ import { ModalSheet } from './ui/Primitives';
  */
 export type HelpRole = 'penerima' | 'donatur' | 'umum';
 
-const ADMIN_WA = ((import.meta.env.VITE_ADMIN_WHATSAPP as string | undefined) ?? '6281100000900').replace(/\D/g, '');
+const ADMIN_WA = ((import.meta.env.VITE_ADMIN_WHATSAPP as string | undefined) ?? '6285669655545').replace(/\D/g, '');
 
 export function adminWhatsAppUrl(role: HelpRole, topic?: string): string {
   const who = role === 'penerima' ? 'penerima (CP organisasi)' : role === 'donatur' ? 'donatur' : 'pengguna';
