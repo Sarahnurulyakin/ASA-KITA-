@@ -25,6 +25,7 @@ import { asakitaApi, DistrictDto, OrgCategoryDto } from '../api/asakitaApi';
 import { ApiError } from '../api/client';
 import { DISTRICTS } from '../data/mockData';
 import { ScreenId, UserRole } from '../types/asakita';
+import { SHOW_OTP_INBOX } from '../components/DevOtpInbox';
 
 interface RegisterProps {
   role: 'penerima' | 'donatur';
@@ -488,9 +489,9 @@ export const OtpScreen: React.FC<{
             Masukkan kode 4 digit yang dikirim ke WhatsApp{' '}
             <span className="font-bold text-[#16221B]">{maskedPhone}</span>
           </p>
-          {import.meta.env.DEV && otpChallengeId && (
+          {SHOW_OTP_INBOX && otpChallengeId && (
             <p className="text-[10.5px] text-[#147A42] font-semibold mt-1">
-              Mode Dev: kode OTP muncul di kotak "WA simulasi" di pojok kiri bawah.
+              Mode uji coba: kode OTP muncul di kotak "WA simulasi" di pojok kiri bawah.
             </p>
           )}
         </div>
@@ -1179,8 +1180,7 @@ export const LoginScreen: React.FC<{
         <form onSubmit={handleVerifyStepUp} className="space-y-3">
           <p className="text-xs text-[#55695E]">
             Admin wajib verifikasi OTP step-up.
-            {import.meta.env.DEV &&
-              ' Di mode development, cek terminal backend untuk kode OTP 4 digit.'}
+            {SHOW_OTP_INBOX && ' Mode uji coba: kode OTP muncul di kotak "WA simulasi" di pojok bawah.'}
           </p>
           {stepUpErr && <ErrorAlert title="OTP Step-Up Gagal" message={stepUpErr} />}
           <input
@@ -1325,8 +1325,8 @@ export const ForgotPasswordScreen: React.FC<{
             className="w-full mt-2 py-2.5 rounded-xl bg-[#EEF8F2] border border-[#CFE3D6] text-[#147A42] text-xs font-bold cursor-pointer"
           >
             {otpSent
-              ? import.meta.env.DEV
-                ? 'Kode OTP Terkirim ✓ (cek terminal BE)'
+              ? SHOW_OTP_INBOX
+                ? 'Kode OTP Terkirim ✓ (lihat kotak WA simulasi)'
                 : 'Kode OTP Terkirim ✓'
               : 'Kirim Kode OTP'}
           </button>

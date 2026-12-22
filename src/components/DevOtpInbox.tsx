@@ -2,10 +2,16 @@ import { useEffect, useState } from 'react';
 import { asakitaApi, DevOtpMessageDto } from '../api/asakitaApi';
 
 /**
- * KHUSUS DEVELOPMENT — "Kotak masuk WA (simulasi)".
- * Menampilkan kode OTP terakhir yang dikirim BE lewat pengirim WhatsApp mock,
- * jadi tim tidak perlu membuka terminal BE. Tidak dirender di build produksi,
- * dan BE juga menolak endpoint ini di luar NODE_ENV=development.
+ * Tampil saat development, atau di build demo bila VITE_DEMO_OTP_INBOX=true
+ * (pasangannya DEMO_OTP_INBOX=true di BE). Hanya untuk uji coba dengan data contoh:
+ * siapa pun yang membuka situs bisa membaca OTP terakhir.
+ */
+export const SHOW_OTP_INBOX: boolean = import.meta.env.DEV || import.meta.env.VITE_DEMO_OTP_INBOX === 'true';
+const LABEL = import.meta.env.DEV ? 'WA simulasi (dev)' : 'WA simulasi (demo)';
+
+/**
+ * "Kotak masuk WA (simulasi)": kode OTP terakhir yang dikirim BE lewat pengirim WhatsApp mock,
+ * jadi penguji tidak perlu membuka terminal atau log BE.
  */
 export function DevOtpInbox({ corner = 'left' }: { corner?: 'left' | 'right' } = {}) {
   const [messages, setMessages] = useState<DevOtpMessageDto[]>([]);
@@ -14,7 +20,7 @@ export function DevOtpInbox({ corner = 'left' }: { corner?: 'left' | 'right' } =
   const [mountedAt] = useState(() => Date.now() - 60_000);
 
   useEffect(() => {
-    if (!import.meta.env.DEV) return;
+    if (!SHOW_OTP_INBOX) return;
     let active = true;
     const tick = async () => {
       try {
@@ -35,7 +41,7 @@ export function DevOtpInbox({ corner = 'left' }: { corner?: 'left' | 'right' } =
     };
   }, [mountedAt]);
 
-  if (!import.meta.env.DEV || !available) return null;
+  if (!SHOW_OTP_INBOX || !available) return null;
   const latest = messages[0];
 
   return (
@@ -45,7 +51,7 @@ export function DevOtpInbox({ corner = 'left' }: { corner?: 'left' | 'right' } =
         onClick={() => setOpen((o) => !o)}
         className="w-full flex items-center justify-between px-3 py-2 rounded-t-xl bg-[#075E54] text-white text-[11px] font-bold cursor-pointer"
       >
-        <span>💬 WA simulasi (dev) {latest && !open ? `· ${latest.code ?? 'undangan'}` : ''}</span>
+        <span>💬 {LABEL} {latest && !open ? `· ${latest.code ?? 'undangan'}` : ''}</span>
         <span>{open ? '–' : '+'}</span>
       </button>
       {open && (
