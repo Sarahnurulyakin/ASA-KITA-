@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { asakitaApi, DevOtpMessageDto } from '../api/asakitaApi';
 
 /**
@@ -8,6 +8,29 @@ import { asakitaApi, DevOtpMessageDto } from '../api/asakitaApi';
  */
 export const SHOW_OTP_INBOX: boolean = import.meta.env.DEV || import.meta.env.VITE_DEMO_OTP_INBOX === 'true';
 const LABEL = import.meta.env.DEV ? 'WA simulasi (dev)' : 'WA simulasi (demo)';
+const POS_KEY = 'asakita-otp-inbox-pos';
+const OPEN_KEY = 'asakita-otp-inbox-open';
+
+type Pos = { x: number; y: number };
+
+const readPos = (): Pos | null => {
+  try {
+    const v = JSON.parse(localStorage.getItem(POS_KEY) ?? 'null');
+    return v && typeof v.x === 'number' && typeof v.y === 'number' ? v : null;
+  } catch {
+    return null;
+  }
+};
+
+/** Jaga kotak tetap di dalam layar (mis. setelah jendela diperkecil). */
+const clamp = (p: Pos, el: HTMLElement | null): Pos => {
+  const w = el?.offsetWidth ?? 160;
+  const h = el?.offsetHeight ?? 36;
+  return {
+    x: Math.min(Math.max(8, p.x), Math.max(8, window.innerWidth - w - 8)),
+    y: Math.min(Math.max(8, p.y), Math.max(8, window.innerHeight - h - 8)),
+  };
+};
 
 /**
  * "Kotak masuk WA (simulasi)": kode OTP terakhir yang dikirim BE lewat pengirim WhatsApp mock,
@@ -15,7 +38,11 @@ const LABEL = import.meta.env.DEV ? 'WA simulasi (dev)' : 'WA simulasi (demo)';
  */
 export function DevOtpInbox({ corner = 'left' }: { corner?: 'left' | 'right' } = {}) {
   const [messages, setMessages] = useState<DevOtpMessageDto[]>([]);
-  const [open, setOpen] = useState(true);
+  // Bawaan: diciutkan jadi pil kecil agar tidak menghalangi tombol aplikasi.
+  const [open, setOpen] = useState(() => localStorage.getItem(OPEN_KEY) === '1');
+  const [pos, setPos] = useState<Pos | null>(readPos);
+  const boxRef = useRef<HTMLDivElement>(null);
+  const drag = useRef<{ dx: number; dy: number; sx: number; sy: number; moved: boolean } | null>(null);
   const [available, setAvailable] = useState(true);
   const [mountedAt] = useState(() => Date.now() - 60_000);
 
@@ -41,18 +68,78 @@ export function DevOtpInbox({ corner = 'left' }: { corner?: 'left' | 'right' } =
     };
   }, [mountedAt]);
 
+  useEffect(() => {
+    localStorage.setItem(OPEN_KEY, open ? '1' : '0');
+    // Saat dibuka/ditutup ukurannya berubah: pastikan tetap terlihat di layar.
+    setPos((p) => (p ? clamp(p, boxRef.current) : p));
+  }, [open]);
+
+  useEffect(() => {
+    const onResize = () => setPos((p) => (p ? clamp(p, boxRef.current) : p));
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
+
   if (!SHOW_OTP_INBOX || !available) return null;
   const latest = messages[0];
 
+  // Geser dengan menahan judul kotak (mouse atau sentuh). Klik tanpa geser = buka/ciutkan.
+  const onPointerDown = (e: React.PointerEvent<HTMLButtonElement>) => {
+    const r = boxRef.current?.getBoundingClientRect();
+    if (!r) return;
+    drag.current = { dx: e.clientX - r.left, dy: e.clientY - r.top, sx: e.clientX, sy: e.clientY, moved: false };
+    e.currentTarget.setPointerCapture(e.pointerId);
+  };
+  const onPointerMove = (e: React.PointerEvent<HTMLButtonElement>) => {
+    const d = drag.current;
+    if (!d) return;
+    if (!d.moved && Math.hypot(e.clientX - d.sx, e.clientY - d.sy) < 5) return;
+    d.moved = true;
+    setPos(clamp({ x: e.clientX - d.dx, y: e.clientY - d.dy }, boxRef.current));
+  };
+  const onPointerUp = () => {
+    const d = drag.current;
+    drag.current = null;
+    if (!d) return;
+    if (d.moved) {
+      setPos((p) => {
+        if (p) localStorage.setItem(POS_KEY, JSON.stringify(p));
+        return p;
+      });
+    } else {
+      setOpen((o) => !o);
+    }
+  };
+
+  const placement = pos
+    ? { left: pos.x, top: pos.y }
+    : corner === 'right'
+      ? { right: 16, bottom: 16 }
+      : { left: 16, bottom: 16 };
+
   return (
-    <div className={`fixed bottom-4 ${corner === 'right' ? 'right-4' : 'left-4'} z-50 w-64 font-sans`}>
+    <div
+      ref={boxRef}
+      style={placement}
+      className={`fixed z-50 font-sans ${open ? 'w-64' : 'w-auto'} select-none`}
+    >
       <button
         type="button"
-        onClick={() => setOpen((o) => !o)}
-        className="w-full flex items-center justify-between px-3 py-2 rounded-t-xl bg-[#075E54] text-white text-[11px] font-bold cursor-pointer"
+        onPointerDown={onPointerDown}
+        onPointerMove={onPointerMove}
+        onPointerUp={onPointerUp}
+        onPointerCancel={() => (drag.current = null)}
+        title="Klik untuk buka/ciutkan, tahan dan geser untuk memindahkan"
+        aria-expanded={open}
+        className={`w-full flex items-center justify-between gap-2 px-3 py-2 bg-[#075E54] text-white text-[11px] font-bold cursor-grab active:cursor-grabbing touch-none shadow-lg ${
+          open ? 'rounded-t-xl' : 'rounded-full'
+        }`}
       >
-        <span>💬 {LABEL} {latest && !open ? `· ${latest.code ?? 'undangan'}` : ''}</span>
-        <span>{open ? '–' : '+'}</span>
+        <span className="whitespace-nowrap">
+          💬 {open ? LABEL : 'WA'}
+          {latest && !open ? ` · ${latest.code ?? 'undangan'}` : ''}
+        </span>
+        <span aria-hidden>{open ? '–' : '+'}</span>
       </button>
       {open && (
         <div className="bg-white border border-t-0 border-[#D1D5DB] rounded-b-xl p-3 shadow-lg space-y-2">

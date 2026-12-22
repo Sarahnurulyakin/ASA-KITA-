@@ -6,8 +6,6 @@ import {
   LayoutGrid,
   Plus,
   User,
-  Wifi,
-  BatteryCharging,
   X,
   AlertTriangle,
 } from 'lucide-react';
@@ -15,37 +13,21 @@ import { ScreenId } from '../../types/asakita';
 
 interface MobileFrameProps {
   children: React.ReactNode;
+  /** Tidak dipakai lagi (bilah jam tiruan dihapus); tetap diterima agar pemanggil lama aman. */
   darkStatusBar?: boolean;
   bgClassName?: string;
 }
 
 export const MobileFrame: React.FC<MobileFrameProps> = ({
   children,
-  darkStatusBar = false,
   bgClassName = 'bg-[#F7F9F8]',
 }) => {
   return (
     <div
       className={`relative w-full max-w-[396px] min-h-[100dvh] md:min-h-[820px] md:max-h-[852px] mx-auto md:my-4 md:rounded-[38px] md:border-[7px] md:border-[#18241D] overflow-hidden flex flex-col shadow-[0_24px_60px_rgba(12,42,24,0.18)] ${bgClassName}`}
     >
-      <div
-        className={`shrink-0 flex items-center justify-between px-6 pt-2.5 pb-1 text-[11px] font-bold select-none z-20 ${
-          darkStatusBar ? 'text-white' : 'text-[#16221B]'
-        }`}
-      >
-        <span>9:41</span>
-        <div className="hidden md:block w-22 h-4 bg-black/15 rounded-full" />
-        <div className="flex items-center gap-1.5">
-          <div className="flex items-end gap-[1.5px] h-2.5">
-            <span className="w-[2px] h-1 bg-current rounded-full" />
-            <span className="w-[2px] h-1.5 bg-current rounded-full" />
-            <span className="w-[2px] h-2 bg-current rounded-full" />
-            <span className="w-[2px] h-2.5 bg-current rounded-full" />
-          </div>
-          <Wifi className="w-3.5 h-3.5" />
-          <BatteryCharging className="w-4 h-4" />
-        </div>
-      </div>
+      {/* Jarak aman di bingkai ponsel (desktop) agar konten tidak menabrak sudut membulat. */}
+      <div className="hidden md:block shrink-0 h-3" />
 
       <div className="flex-1 flex flex-col overflow-y-auto no-scrollbar relative">{children}</div>
     </div>
