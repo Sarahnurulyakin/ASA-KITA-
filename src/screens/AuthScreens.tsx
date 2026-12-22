@@ -600,6 +600,7 @@ export const KycScreen: React.FC<{
   onSubmit: (payload?: {
     orgName: string;
     categoryCode: string;
+    categoryOther?: string;
     addressLine: string;
     positionTitle: string;
     description: string;
@@ -623,6 +624,7 @@ export const KycScreen: React.FC<{
   const [categoryCode, setCategoryCode] = useState(
     orgCategories[0]?.code || 'DAPUR_UMUM_POSKO'
   );
+  const [categoryOther, setCategoryOther] = useState('');
   const [addressLine, setAddressLine] = useState('');
   const [positionTitle, setPositionTitle] = useState('');
   const [ktpFile, setKtpFile] = useState<File | null>(null);
@@ -641,6 +643,25 @@ export const KycScreen: React.FC<{
     }
   }, [orgCategories, categoryCode]);
 
+  const isOtherCategory = categoryCode === 'LAINNYA';
+
+  /** Aturan sama dengan BE (CreateOrganizationDto) agar galat jelas sebelum dikirim. */
+  const orgFieldError = (): string | null => {
+    if (role !== 'penerima') return null;
+    const name = orgName.trim();
+    if (name.length < 3 || name.length > 150) return 'Nama organisasi minimal 3 karakter.';
+    if (isOtherCategory) {
+      const other = categoryOther.trim();
+      if (other.length < 2 || other.length > 60) return 'Kategori "Lainnya": isi keterangan jenis organisasi (2–60 karakter).';
+    }
+    const addr = addressLine.trim();
+    if (addr.length < 10 || addr.length > 300)
+      return 'Alamat terlalu singkat. Tulis minimal 10 karakter, mis. nama jalan, nomor, RT/RW.';
+    const pos = positionTitle.trim();
+    if (pos.length < 2 || pos.length > 60) return 'Jabatan CP minimal 2 karakter.';
+    return null;
+  };
+
   // UX-04: tombol kirim hanya aktif bila semua data dan berkas nyata sudah terisi
   const canSubmit =
     role === 'donatur'
@@ -651,22 +672,33 @@ export const KycScreen: React.FC<{
             suratCpFile &&
             orgName.trim() &&
             addressLine.trim() &&
-            positionTitle.trim()
+            positionTitle.trim() &&
+            (!isOtherCategory || categoryOther.trim())
         );
 
   const handleKycSubmit = async () => {
     if (!canSubmit) {
-      setErrorMsg('Lengkapi seluruh data dan berkas yang diwajibkan.');
+      setErrorMsg(
+        isOtherCategory && !categoryOther.trim()
+          ? 'Kategori "Lainnya": isi keterangan jenis organisasi.'
+          : 'Lengkapi seluruh data dan berkas yang diwajibkan.'
+      );
+      return;
+    }
+    const fieldErr = orgFieldError();
+    if (fieldErr) {
+      setErrorMsg(fieldErr);
       return;
     }
     setErrorMsg(null);
     setSubmitting(true);
     try {
       await onSubmit({
-        orgName,
+        orgName: orgName.trim(),
         categoryCode: categoryCode || 'DAPUR_UMUM_POSKO',
-        addressLine,
-        positionTitle,
+        categoryOther: isOtherCategory ? categoryOther.trim() : undefined,
+        addressLine: addressLine.trim(),
+        positionTitle: positionTitle.trim(),
         description: `Layanan masyarakat ${orgName}`,
         ktpFile,
         orgDocFile,
@@ -731,11 +763,21 @@ export const KycScreen: React.FC<{
                 ))}
               </select>
             )}
+            {isOtherCategory && (
+              <input
+                type="text"
+                value={categoryOther}
+                onChange={(e) => setCategoryOther(e.target.value)}
+                maxLength={60}
+                placeholder="Keterangan kategori (mis. Rumah singgah)"
+                className="w-full px-3 py-2 rounded-xl bg-white border border-[#DCE3DF] text-xs font-semibold"
+              />
+            )}
             <input
               type="text"
               value={addressLine}
               onChange={(e) => setAddressLine(e.target.value)}
-              placeholder="Alamat lengkap organisasi"
+              placeholder="Alamat lengkap (mis. Jl. Cibiru Hilir No. 5, RT 02/RW 05)"
               className="w-full px-3 py-2 rounded-xl bg-white border border-[#DCE3DF] text-xs font-semibold"
             />
             <input

@@ -31,6 +31,33 @@ export interface ApiErrorEnvelope {
   meta: ApiMeta;
 }
 
+/** Nama kolom BE → label yang dipahami pengguna, untuk galat validasi. */
+const FIELD_LABELS: Record<string, string> = {
+  name: 'nama',
+  categoryCode: 'kategori',
+  categoryOther: 'keterangan kategori',
+  addressLine: 'alamat',
+  districtId: 'kecamatan',
+  description: 'deskripsi',
+  positionTitle: 'jabatan',
+  phone: 'nomor WhatsApp',
+  password: 'kata sandi',
+};
+
+/** "Data yang dikirim tidak valid." → "... Periksa: alamat, keterangan kategori." */
+function withFieldHint(message: string, details: unknown): string {
+  if (!Array.isArray(details)) return message;
+  const fields = [
+    ...new Set(
+      details
+        .map((d) => (d && typeof d === 'object' ? String((d as { field?: unknown }).field ?? '') : ''))
+        .filter(Boolean)
+        .map((f) => FIELD_LABELS[f.split('.').pop() ?? f] ?? f)
+    ),
+  ];
+  return fields.length ? `${message} Periksa: ${fields.join(', ')}.` : message;
+}
+
 export class ApiError extends Error {
   status: number;
   code: string;
@@ -183,7 +210,7 @@ export async function apiRequestWithMeta<T>(
     throw new ApiError(
       res.status,
       errBody?.code ?? `HTTP_${res.status}`,
-      errBody?.message ?? `Permintaan gagal (${res.status})`,
+      withFieldHint(errBody?.message ?? `Permintaan gagal (${res.status})`, errBody?.details),
       errBody?.details,
       Number.isFinite(retryAfter) ? retryAfter : undefined
     );

@@ -763,6 +763,7 @@ export function App() {
                   const createdOrg = await asakitaApi.createOrganization({
                     name: payload.orgName,
                     categoryCode: payload.categoryCode,
+                    categoryOther: payload.categoryOther,
                     addressLine: payload.addressLine,
                     districtId: distId,
                     lat: distObj ? Number(distObj.centroidLat) : -6.92,
